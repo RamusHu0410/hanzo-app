@@ -24,7 +24,7 @@ export function Workspace() {
         Remote Terminals
       </Text>
       <Text fontSize="$2" color="$soft">
-        Connect local hanzod (http://127.0.0.1:3690) or install @hanzo/tabs to manage multi-machine terminal panes.
+        Enable the local runtime (`hanzod`) or install @hanzo/tabs to manage multi-machine terminal panes.
       </Text>
     </YStack>
   )

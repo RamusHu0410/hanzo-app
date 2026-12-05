@@ -1,11 +1,11 @@
+export type PlacementPolicy = 'private' | 'sovereign' | 'hybrid' | 'cloud'
+
 export interface HanzoOssRuntimeConfig {
-  mode?: 'auto' | 'local' | 'cloud'
+  placement?: PlacementPolicy
   apiHost?: string
   iamHost?: string
   siteHost?: string
   clientId?: string
-  hanzodHost?: string
-  engineHost?: string
 }
 
 declare global {
