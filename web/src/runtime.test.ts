@@ -14,10 +14,11 @@ import {
   isApiNamespace,
   matchRegisteredOperation,
   resolveExecutionPlan,
+  upstreamPathForTarget,
   type ExecutionTarget,
 } from '../scripts/router.ts'
 
-describe('HIP-0119 / HIP-0510 converged web runtime', () => {
+describe('HIP-0119 / HIP-0128 /v1/<svc> converged web runtime', () => {
   it('enforces unified https://hanzo.ai issuer and never hanzo.id', () => {
     expect(normalizeIamOrigin()).toBe('https://hanzo.ai')
     expect(normalizeIamOrigin('https://hanzo.id')).toBe('https://hanzo.ai')
@@ -50,7 +51,7 @@ describe('HIP-0119 / HIP-0510 converged web runtime', () => {
     expect(remote.apiOrigin).toBe(DEFAULT_CLOUD_API_URL)
   })
 
-  it('discovers capabilities via canonical /v1/capabilities with zero internal URLs or ports', async () => {
+  it('discovers capabilities via canonical /v1/platform/capabilities with zero internal URLs or ports', async () => {
     const seen: string[] = []
     const snap = await fetchCapabilities({
       apiOrigin: 'http://127.0.0.1:3000',
@@ -70,7 +71,7 @@ describe('HIP-0119 / HIP-0510 converged web runtime', () => {
         )
       },
     })
-    expect(seen).toEqual(['http://127.0.0.1:3000/v1/capabilities'])
+    expect(seen).toEqual(['http://127.0.0.1:3000/v1/platform/capabilities'])
     expect(snap.api_version).toBe('1')
     expect(snap.placement).toBe('private')
     expect(snap.capabilities.chat).toEqual({ available: true, streaming: true })
@@ -81,7 +82,7 @@ describe('HIP-0119 / HIP-0510 converged web runtime', () => {
     expect(serialized).not.toContain('127.0.0.1')
   })
 
-  it('submits one single request to /v1/chat/completions with zen7 default and never constructs backend-specific URLs', async () => {
+  it('submits one single request to /v1/ai/chat/completions with zen7 default and never constructs backend-specific URLs', async () => {
     const seen: string[] = []
     let capturedBody: Record<string, unknown> = {}
     let capturedPlacement = ''
@@ -95,18 +96,18 @@ describe('HIP-0119 / HIP-0510 converged web runtime', () => {
         capturedBody = JSON.parse(String(init?.body ?? '{}'))
         capturedPlacement = (init?.headers as Record<string, string>)?.['X-Hanzo-Placement'] ?? ''
         return new Response(
-          JSON.stringify({ choices: [{ message: { content: 'Hello from unified /v1' } }] }),
+          JSON.stringify({ choices: [{ message: { content: 'Hello from unified /v1/ai' } }] }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
       },
     })
-    expect(seen).toEqual(['http://127.0.0.1:3000/v1/chat/completions'])
+    expect(seen).toEqual(['http://127.0.0.1:3000/v1/ai/chat/completions'])
     expect(capturedBody.model).toBe(DEFAULT_LOCAL_MODEL)
     expect(capturedPlacement).toBe('private')
-    expect(reply).toBe('Hello from unified /v1')
+    expect(reply).toBe('Hello from unified /v1/ai')
   })
 
-  it('supports SSE streaming on /v1/chat/completions identically across local and remote execution', async () => {
+  it('supports SSE streaming on /v1/ai/chat/completions identically across local and remote execution', async () => {
     const encoder = new TextEncoder()
     const stream = new ReadableStream({
       start(controller) {
@@ -135,19 +136,20 @@ describe('HIP-0119 / HIP-0510 converged web runtime', () => {
   })
 })
 
-describe('P0 runtime router placement & operation registry invariants', () => {
+describe('P0 runtime router /v1/<svc> registry & placement invariants', () => {
   const localTargets: ExecutionTarget[] = [
-    { kind: 'local', name: 'engine', origin: new URL('http://127.0.0.1:1234') },
-    { kind: 'local', name: 'hanzod', origin: new URL('http://127.0.0.1:3690') },
+    { kind: 'local', name: 'engine', origin: new URL('http://127.0.0.1:1234'), openaiAdapter: true },
+    { kind: 'local', name: 'hanzod', origin: new URL('http://127.0.0.1:3690'), openaiAdapter: true },
   ]
   const cloudTarget: ExecutionTarget = {
     kind: 'cloud',
     name: 'cloud',
     origin: new URL('https://api.hanzo.ai'),
+    openaiAdapter: true,
   }
 
   it('never falls back to cloud under private or sovereign placement', () => {
-    const chatOp = matchRegisteredOperation('POST', '/v1/chat/completions')!
+    const chatOp = matchRegisteredOperation('POST', '/v1/ai/chat/completions')!
     expect(chatOp).toBeTruthy()
 
     const priv = resolveExecutionPlan({
@@ -171,15 +173,46 @@ describe('P0 runtime router placement & operation registry invariants', () => {
     expect(sov.denyCode).toBe('placement_denied')
   })
 
-  it('rejects unregistered /v1/* and legacy /__local/* or /__cloud/* paths instead of arbitrary proxying', () => {
-    expect(matchRegisteredOperation('GET', '/v1/arbitrary/secret')).toBeNull()
-    expect(matchRegisteredOperation('GET', '/__local/health')).toBeNull()
-    expect(matchRegisteredOperation('POST', '/__local/engine/v1/chat/completions')).toBeNull()
-    expect(matchRegisteredOperation('GET', '/__cloud/v1/models')).toBeNull()
-    expect(isApiNamespace('/v1/arbitrary/secret')).toBe(true)
-    expect(isApiNamespace('/api/legacy')).toBe(true)
-    expect(isApiNamespace('/__local/health')).toBe(true)
-    expect(isApiNamespace('/__cloud/v1/models')).toBe(true)
+  it('enforces /v1/<svc> and rejects all flat, alias, /__local/*, /__cloud/*, and /api/* routes', () => {
+    expect(matchRegisteredOperation('GET', '/v1/platform/health')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/platform/capabilities')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/ai/models')).toBeTruthy()
+    expect(matchRegisteredOperation('POST', '/v1/ai/chat/completions')).toBeTruthy()
+    expect(matchRegisteredOperation('POST', '/v1/ai/embeddings')).toBeTruthy()
+    expect(matchRegisteredOperation('POST', '/v1/ai/decisions')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/node/status')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/iam/whoami')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/kms/keys')).toBeTruthy()
+    expect(matchRegisteredOperation('GET', '/v1/bridge/quote')).toBeTruthy()
+
+    const forbidden: Array<[string, string]> = [
+      ['GET', '/__local/health'],
+      ['POST', '/__local/engine/v1/chat/completions'],
+      ['GET', '/__local/hanzod/v1/health'],
+      ['GET', '/__cloud/v1/models'],
+      ['GET', '/api/quote'],
+      ['GET', '/v1/health'],
+      ['GET', '/v1/capabilities'],
+      ['GET', '/v1/models'],
+      ['POST', '/v1/chat/completions'],
+      ['POST', '/v1/embeddings'],
+      ['POST', '/v1/decisions'],
+      ['GET', '/v1/identity/me'],
+      ['GET', '/v1/secrets/foo'],
+      ['GET', '/v1/arbitrary/secret'],
+    ]
+    for (const [m, p] of forbidden) {
+      expect(matchRegisteredOperation(m, p)).toBeNull()
+      expect(isApiNamespace(p)).toBe(true)
+    }
+  })
+
+  it('translates /v1/ai/* only across explicit external OpenAI protocol adapter boundaries', () => {
+    expect(upstreamPathForTarget(localTargets[0], '/v1/ai/chat/completions')).toBe('/v1/chat/completions')
+    expect(upstreamPathForTarget(localTargets[0], '/v1/ai/models?limit=10')).toBe('/v1/models?limit=10')
+    expect(upstreamPathForTarget(localTargets[0], '/v1/ai/decisions')).toBe('/v1/ai/decisions')
+    const nativeTarget: ExecutionTarget = { kind: 'local', name: 'hanzod', origin: new URL('http://127.0.0.1:3690') }
+    expect(upstreamPathForTarget(nativeTarget, '/v1/ai/chat/completions')).toBe('/v1/ai/chat/completions')
   })
 
   it('prevents non-idempotent mutations from retrying across multiple upstreams', () => {
@@ -194,7 +227,7 @@ describe('P0 runtime router placement & operation registry invariants', () => {
     expect(plan.targets).toHaveLength(1)
   })
 
-  it('never leaks internal URLs or ports in /v1/health', () => {
+  it('never leaks internal URLs or ports in /v1/platform/health', () => {
     const h = buildHealthResponse({
       placement: 'private',
       hanzodOnline: true,

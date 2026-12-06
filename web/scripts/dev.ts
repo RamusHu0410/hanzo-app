@@ -16,6 +16,7 @@ import {
   matchRegisteredOperation,
   normalizePlacement,
   resolveExecutionPlan,
+  upstreamPathForTarget,
   type ExecutionTarget,
 } from './router.ts'
 
@@ -151,7 +152,7 @@ function dispatchSingleTarget(opts: {
       {
         hostname: opts.target.origin.hostname,
         port: opts.target.origin.port || (opts.target.origin.protocol === 'https:' ? 443 : 80),
-        path: opts.rawUrl,
+        path: upstreamPathForTarget(opts.target, opts.rawUrl),
         method: opts.method,
         headers,
       },
@@ -208,11 +209,11 @@ async function handleApiRequest(req: IncomingMessage, res: ServerResponse, rawUr
     const effective = LOCK_PLACEMENT
       ? SERVER_PLACEMENT
       : normalizePlacement(reqPlacementHeader, SERVER_PLACEMENT)
-    if (urlPath === '/v1/capabilities') {
+    if (urlPath === '/v1/platform/capabilities') {
       sendJson(res, 200, buildCapabilitiesResponse({ placement: effective, ...state }))
       return
     }
-    if (urlPath === '/v1/health') {
+    if (urlPath === '/v1/platform/health') {
       sendJson(res, 200, buildHealthResponse({ placement: effective, ...state }))
       return
     }
@@ -220,12 +221,12 @@ async function handleApiRequest(req: IncomingMessage, res: ServerResponse, rawUr
 
   const localTargets: ExecutionTarget[] = op.kind === 'inference'
     ? [
-        { kind: 'local', name: 'engine', origin: ENGINE_URL },
-        { kind: 'local', name: 'hanzod', origin: HANZOD_URL },
+        { kind: 'local', name: 'engine', origin: ENGINE_URL, openaiAdapter: true },
+        { kind: 'local', name: 'hanzod', origin: HANZOD_URL, openaiAdapter: true },
       ]
     : [{ kind: 'local', name: 'hanzod', origin: HANZOD_URL }]
 
-  const cloudTarget: ExecutionTarget = { kind: 'cloud', name: 'cloud', origin: CLOUD_API_URL }
+  const cloudTarget: ExecutionTarget = { kind: 'cloud', name: 'cloud', origin: CLOUD_API_URL, openaiAdapter: true }
 
   const plan = resolveExecutionPlan({
     serverPlacement: SERVER_PLACEMENT,
@@ -371,7 +372,7 @@ async function main(): Promise<void> {
   server.listen(PORT, HOST, () => {
     console.log(`Hanzo App (OSS${SERVE_ONLY ? ' · static' : ''}) running at http://${HOST}:${PORT}`)
     console.log(`  Placement: ${SERVER_PLACEMENT}${LOCK_PLACEMENT ? ' (locked)' : ''} (HANZO_PLACEMENT=private|sovereign|hybrid|cloud)`)
-    console.log(`  API:       /v1/capabilities · /v1/health · /v1/chat/completions`)
+    console.log(`  API:       /v1/platform/capabilities · /v1/platform/health · /v1/ai/chat/completions`)
   })
 }
 

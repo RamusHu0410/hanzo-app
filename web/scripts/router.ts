@@ -4,25 +4,34 @@ export interface RegisteredOperation {
   readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   readonly path: string
   readonly prefix?: boolean
-  readonly kind: 'native' | 'inference' | 'platform'
+  readonly kind: 'native' | 'inference' | 'node' | 'platform'
   readonly streaming?: boolean
   readonly retryableOnConnectError?: boolean
 }
 
 /**
- * Authoritative local runtime operation allowlist (HIP-0119 §2 / §3a).
- * Unregistered `/v1/*` paths fail closed with structured 404 JSON rather than
- * arbitrary upstream proxying or SPA HTML fallback.
+ * Authoritative local runtime operation registry (HIP-0119 §2 / HIP-0128 §1).
+ * `/v1/<svc>` is the ONLY canonical first-party namespace. Flat `/v1/*` routes
+ * (`/v1/models`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/decisions`,
+ * `/v1/health`), alias namespaces (`/v1/identity/*`, `/v1/secrets/*`),
+ * `/__local/*`, `/__cloud/*`, and `/api/*` fail closed with structured 404 JSON.
  */
 export const REGISTERED_OPERATIONS: readonly RegisteredOperation[] = [
-  { method: 'GET', path: '/v1/health', kind: 'native' },
-  { method: 'GET', path: '/v1/capabilities', kind: 'native' },
-  { method: 'GET', path: '/v1/models', kind: 'inference', retryableOnConnectError: true },
-  { method: 'POST', path: '/v1/chat/completions', kind: 'inference', streaming: true, retryableOnConnectError: true },
-  { method: 'POST', path: '/v1/embeddings', kind: 'inference', retryableOnConnectError: true },
-  { method: 'POST', path: '/v1/responses', kind: 'inference', streaming: true, retryableOnConnectError: true },
+  { method: 'GET', path: '/v1/platform/health', kind: 'native' },
+  { method: 'GET', path: '/v1/platform/capabilities', kind: 'native' },
+  { method: 'GET', path: '/v1/ai/models', kind: 'inference', retryableOnConnectError: true },
+  { method: 'POST', path: '/v1/ai/chat/completions', kind: 'inference', streaming: true, retryableOnConnectError: true },
+  { method: 'POST', path: '/v1/ai/embeddings', kind: 'inference', retryableOnConnectError: true },
+  { method: 'POST', path: '/v1/ai/decisions', kind: 'inference', retryableOnConnectError: true },
+  { method: 'POST', path: '/v1/ai/responses', kind: 'inference', streaming: true, retryableOnConnectError: true },
+  { method: 'GET', path: '/v1/node', prefix: true, kind: 'node' },
+  { method: 'POST', path: '/v1/node', prefix: true, kind: 'node' },
   { method: 'GET', path: '/v1/iam/', prefix: true, kind: 'platform' },
   { method: 'POST', path: '/v1/iam/', prefix: true, kind: 'platform' },
+  { method: 'GET', path: '/v1/kms/', prefix: true, kind: 'platform' },
+  { method: 'POST', path: '/v1/kms/', prefix: true, kind: 'platform' },
+  { method: 'GET', path: '/v1/bridge/', prefix: true, kind: 'platform' },
+  { method: 'POST', path: '/v1/bridge/', prefix: true, kind: 'platform' },
   { method: 'GET', path: '/v1/user', prefix: true, kind: 'platform' },
   { method: 'GET', path: '/v1/usage', prefix: true, kind: 'platform' },
   { method: 'GET', path: '/v1/conversations', prefix: true, kind: 'platform' },
@@ -74,6 +83,23 @@ export interface ExecutionTarget {
   readonly kind: 'local' | 'cloud'
   readonly name: 'engine' | 'hanzod' | 'cloud'
   readonly origin: URL
+  readonly openaiAdapter?: boolean
+}
+
+export function upstreamPathForTarget(target: ExecutionTarget, rawUrl: string): string {
+  if (!target.openaiAdapter) return rawUrl
+  const qIdx = rawUrl.indexOf('?')
+  const path = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+  const query = qIdx >= 0 ? rawUrl.slice(qIdx) : ''
+  if (
+    path === '/v1/ai/models' ||
+    path === '/v1/ai/chat/completions' ||
+    path === '/v1/ai/embeddings' ||
+    path === '/v1/ai/responses'
+  ) {
+    return `/v1/${path.slice('/v1/ai/'.length)}${query}`
+  }
+  return rawUrl
 }
 
 export interface ExecutionPlan {
@@ -85,16 +111,6 @@ export interface ExecutionPlan {
   readonly denyMessage?: string
 }
 
-/**
- * Resolve upstream execution targets strictly from explicit placement policy.
- *
- * Security invariants (HIP-0119 §3a / HIP-0510):
- * - Bearer token presence NEVER upgrades `private` or `sovereign` to `cloud`.
- * - `private` and `sovereign` NEVER include cloud fallback targets.
- * - `sovereign` (or locked `private`) refuses client requests attempting to
- *   escalate to `hybrid`/`cloud` with HTTP 403 (`placement_denied`).
- * - Non-retryable mutations never fan out across multiple upstreams.
- */
 export function resolveExecutionPlan(opts: {
   serverPlacement: PlacementPolicy
   lockPlacement?: boolean
@@ -138,7 +154,6 @@ export function resolveExecutionPlan(opts: {
     }
   }
 
-  // Hybrid: local first, then explicitly granted cloud target.
   const ordered = opts.operation.retryableOnConnectError
     ? [...opts.localTargets, opts.cloudTarget]
     : [...opts.localTargets.slice(0, 1), opts.cloudTarget]
@@ -168,10 +183,6 @@ export interface CapabilitiesPayload {
   }
 }
 
-/**
- * Build the HIP-0119 `/v1/capabilities` response.
- * Intentionally omits internal ports, service URLs, credentials, and host topology.
- */
 export function buildCapabilitiesResponse(opts: {
   placement: PlacementPolicy
   hanzodOnline: boolean

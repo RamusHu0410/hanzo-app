@@ -140,7 +140,7 @@ export async function fetchCapabilities(opts: {
     },
   }
   try {
-    const res = await fetchImpl(`${base}/v1/capabilities`, {
+    const res = await fetchImpl(`${base}/v1/platform/capabilities`, {
       cache: 'no-store',
       headers: { 'X-Hanzo-Placement': placement },
     })
@@ -185,7 +185,7 @@ export async function sendChatCompletion(opts: {
   const placement = opts.placement ?? 'private'
   const wantStream = opts.stream ?? Boolean(opts.onDelta)
 
-  const res = await fetchImpl(`${base}/v1/chat/completions`, {
+  const res = await fetchImpl(`${base}/v1/ai/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
