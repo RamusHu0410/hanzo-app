@@ -260,7 +260,7 @@ export const ZEN7_LOCAL_CATALOG: readonly LocalZen7Variant[] = [
   {
     id: 'zen7',
     name: 'Zen 7',
-    repo: 'zenlm/zen7',
+    repo: 'zenlm/zen7-35b-a3b-GGUF',
     family: 'zen7',
     summary: 'Flagship Local Private AI model with streaming reasoning, native tool calling, and persistent Neural Memory.',
     releaseStage: 'ga',
@@ -344,9 +344,12 @@ export const ZEN7_LOCAL_CATALOG: readonly LocalZen7Variant[] = [
   },
 ] as const
 
-/** Look up a Zen 7 Local Private AI variant by id or repo slug (e.g. `zen7`, `zenlm/zen7-coder`). */
+/** Look up a Zen 7 Local Private AI variant by id or repo slug (e.g. `zen7`, `zenlm/zen7-35b-a3b-GGUF`, `zenlm/zen7-coder`). */
 export function getZen7Variant(id: string): LocalZen7Variant | undefined {
   const normalized = id.trim().toLowerCase().replace(/^zenlm\//, '').replace(/^zen:/, '')
+  if (normalized === 'zen7' || normalized.startsWith('zen7-35b-a3b')) {
+    return ZEN7_LOCAL_CATALOG.find((v) => v.id === 'zen7')
+  }
   return ZEN7_LOCAL_CATALOG.find((v) => v.id === normalized)
 }
 

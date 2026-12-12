@@ -261,7 +261,7 @@ export const BETAS: readonly Beta[] = [
   { id: 'uta', name: 'Uta', line: phrase('Soundtracks, original songs and cue-driven scoring'), group: 'Creative' },
 
   // Models
-  { id: 'zen7', name: 'Zen 7', line: phrase('The next Zen, in research preview: no public weights yet'), group: 'Models' },
+  { id: 'zen7', name: 'Zen 7', line: phrase('Zen 7 35B-A3B open-weight frontier model (Apache-2.0)'), group: 'Models' },
 ]
 
 /** The switch of one app in beta. */

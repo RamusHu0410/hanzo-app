@@ -94,8 +94,11 @@ describe('Zen 7 Local Private AI 4-variant registry', () => {
     expect(cyber.policyEngine).toBe('kai/nio')
     expect(canAccessZen7Variant(cyber, false)).toBe(false)
     expect(canAccessZen7Variant(cyber, true)).toBe(true)
+    expect(getZen7Variant('zenlm/zen7-35b-a3b-GGUF')?.id).toBe('zen7')
+    expect(getZen7Variant('zenlm/zen7-35b-a3b-mlx-4bit')?.id).toBe('zen7')
     expect(getZen7Variant('zenlm/zen7-coder')?.id).toBe('zen7-coder')
     expect(getZen7Variant('zen:zen7-mini')?.id).toBe('zen7-mini')
+    expect(getZen7Variant('zen7')?.repo).toBe('zenlm/zen7-35b-a3b-GGUF')
   })
 
   test('recommends hardware-aware quantizations across Metal, CUDA, ROCm, and memory tiers', () => {

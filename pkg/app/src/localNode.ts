@@ -653,6 +653,14 @@ export async function startNodePull(
 
   if (res.online && !res.ok && (res.status === 404 || res.status === 405)) {
     res = await requestJson(
+      '/v1/engine/pull',
+      { method: 'POST', body: JSON.stringify(payload) },
+      opts,
+    )
+  }
+
+  if (res.online && !res.ok && (res.status === 404 || res.status === 405)) {
+    res = await requestJson(
       '/v1/engine/catalog/pull',
       { method: 'POST', body: JSON.stringify(payload) },
       opts,
