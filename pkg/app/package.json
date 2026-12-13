@@ -77,6 +77,21 @@
       "import": "./dist/mail/*.js",
       "default": "./dist/mail/*.js"
     },
+    "./dataroom/*": {
+      "types": "./dist/dataroom/*.d.ts",
+      "import": "./dist/dataroom/*.js",
+      "default": "./dist/dataroom/*.js"
+    },
+    "./esign/*": {
+      "types": "./dist/esign/*.d.ts",
+      "import": "./dist/esign/*.js",
+      "default": "./dist/esign/*.js"
+    },
+    "./captable/*": {
+      "types": "./dist/captable/*.d.ts",
+      "import": "./dist/captable/*.js",
+      "default": "./dist/captable/*.js"
+    },
     "./assets/*": "./assets/*"
   },
   "files": [

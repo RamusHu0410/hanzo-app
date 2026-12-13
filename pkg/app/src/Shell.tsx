@@ -68,7 +68,10 @@ import {
   ArrowUpLeft,
   Building2,
   ChevronDown,
+  FilePenLine,
+  FolderLock,
   LogOut,
+  PieChart,
   Sparkles,
 } from "lucide-react";
 import {
@@ -258,6 +261,9 @@ export type Mode =
   | "agents"
   | "tasks"
   | "drive"
+  | "dataroom"
+  | "esign"
+  | "captable"
   | "contacts"
   | "bots"
   | "meet"
@@ -414,6 +420,27 @@ const PLACES: Place[] = [
     route: "/drive",
     label: phrase("Drive"),
     icon: HardDrive,
+    tier: "beta",
+  },
+  {
+    id: "dataroom",
+    route: "/dataroom",
+    label: phrase("Data Room"),
+    icon: FolderLock,
+    tier: "beta",
+  },
+  {
+    id: "esign",
+    route: "/esign",
+    label: phrase("eSign"),
+    icon: FilePenLine,
+    tier: "beta",
+  },
+  {
+    id: "captable",
+    route: "/captable",
+    label: phrase("CapTable"),
+    icon: PieChart,
     tier: "beta",
   },
 ];

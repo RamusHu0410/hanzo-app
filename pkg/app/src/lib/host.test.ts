@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import { SECTIONS } from '@hanzo/dev/route'
-import { app, BETA, CHAT, DEV, design, dev, flow, follow, INBOX, inbox, LEARN, learn, MAIL, mail, page, paged, place, resume, SETTINGS, settings, studio, talk, visit } from './host'
+import { app, BETA, CAPTABLE, captable, CHAT, DATAROOM, dataroom, DEV, design, dev, ESIGN, esign, flow, follow, INBOX, inbox, LEARN, learn, MAIL, mail, page, paged, place, resume, SETTINGS, settings, studio, talk, visit } from './host'
 import { configure } from '../where'
 
 const RUN = `sess_${'0123456789abcdef'.repeat(2)}`
@@ -220,6 +220,26 @@ describe('Design is the third root', () => {
     expect(inbox('approvals')).toBe('/inbox/approvals')
     expect(mail()).toBe('/mail')
     expect(mail('drafts')).toBe('/mail/drafts')
+  })
+
+  test('Dataroom (/dataroom), eSign (/esign, /sign), and CapTable (/captable) resolve as first-class routes', () => {
+    expect(DATAROOM).toBe('/dataroom')
+    expect(ESIGN).toBe('/esign')
+    expect(CAPTABLE).toBe('/captable')
+    expect(place('/dataroom')).toEqual({ mode: 'dataroom', at: '' })
+    expect(place('/dataroom/dr_1')).toEqual({ mode: 'dataroom', at: 'dr_1' })
+    expect(place('/esign')).toEqual({ mode: 'esign', at: '' })
+    expect(place('/sign')).toEqual({ mode: 'esign', at: '' })
+    expect(place('/esign/env_1')).toEqual({ mode: 'esign', at: 'env_1' })
+    expect(place('/captable')).toEqual({ mode: 'captable', at: '' })
+    expect(place('/captable/rounds')).toEqual({ mode: 'captable', at: 'rounds' })
+    expect(page('/dataroom/dr_1')).toBe('/dataroom')
+    expect(page('/esign/env_1')).toBe('/esign')
+    expect(page('/sign')).toBe('/esign')
+    expect(page('/captable/rounds')).toBe('/captable')
+    expect(dataroom('dr_1')).toBe('/dataroom/dr_1')
+    expect(esign('env_1')).toBe('/esign/env_1')
+    expect(captable('rounds')).toBe('/captable/rounds')
   })
 })
 

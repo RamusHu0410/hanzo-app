@@ -53,6 +53,7 @@ import {
   NotebookPen,
   Palette,
   Phone,
+  PieChart,
   Radar,
   ScanFace,
   Search,
@@ -113,6 +114,7 @@ const BETA_ICONS: Record<string, ComponentType<{ size?: number; 'aria-hidden'?: 
   treasury: Vault,
   dataroom: FolderLock,
   sign: FilePenLine,
+  captable: PieChart,
   company: Building2,
   cms: FileText,
   helpdesk: LifeBuoy,
@@ -602,7 +604,10 @@ export function useNavEntries({
               label: b.name,
               href: b.href as string,
               external: !(b.href as string).startsWith('/'),
-              on: false,
+              on:
+                (b.id === 'dataroom' && mode === 'dataroom') ||
+                (b.id === 'sign' && mode === 'esign') ||
+                (b.id === 'captable' && mode === 'captable'),
               icon: betaIcon(b.id),
               onPress: () => reach(b.href as string),
             }),

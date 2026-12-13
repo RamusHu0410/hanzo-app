@@ -94,7 +94,7 @@ import { Upgrade, useFree } from './Upgrade'
 import { payUrl } from './lib/pay'
 import { FIRST, isSettingsPath, settingsPathFor, settingsRowOf, SettingsList, type Row as SettingsRow } from './Settings'
 import { useMaking } from './Confirm'
-import { ACTIVITY, app, BRIEFING, CHAT, CYBER, cyber, design, flow, go, HOME as HOME_ROUTE, hosted, INBOX, LEARN, learn, MAIL, place, SCHEDULE, SCIENCE, science, settings, studio, talk, TERMINALS, visit, type Place } from './lib/host'
+import { ACTIVITY, app, BRIEFING, CAPTABLE, CHAT, CYBER, cyber, DATAROOM, design, ESIGN, flow, go, HOME as HOME_ROUTE, hosted, INBOX, LEARN, learn, MAIL, place, SCHEDULE, SCIENCE, science, settings, studio, talk, TERMINALS, visit, type Place } from './lib/host'
 import { catalogAlias, catalogAppForRoute } from './lib/catalog99'
 import { cyberNav } from './cyber/nav'
 import { parseCyberTab } from './cyber/types'
@@ -144,6 +144,12 @@ const CyberPane = lazy(() => import('./cyber/CyberPane'))
 const LearnPane = lazy(() => import('./learn/LearnPane'))
 /** Hanzo Mail: HIP-1430 unified email client, agent mailboxes, and compose/approval flow (`/mail`). */
 const MailPane = lazy(() => import('./Mail').then((m) => ({ default: m.Mail })))
+/** Hanzo Dataroom: clean-room investor data rooms, Google Shared Drive sync, and gated share links (`/dataroom`). */
+const DataroomPane = lazy(() => import('./Dataroom').then((m) => ({ default: m.Dataroom })))
+/** Hanzo eSign: clean-room electronic signature envelopes and cryptographic audit trail (`/esign`, `/sign`). */
+const EsignPane = lazy(() => import('./Esign').then((m) => ({ default: m.Esign })))
+/** Hanzo CapTable: clean-room equity ledger, SAFEs/notes, certificates, and funding rounds (`/captable`). */
+const CapTablePane = lazy(() => import('./CapTable').then((m) => ({ default: m.CapTable })))
 /** The apps in beta that draw inside the app (lib/hosted), fetched when one is opened at /apps/<id>. */
 const Hosted = lazy(() => import('./Hosted').then((m) => ({ default: m.HostedPane })))
 /** Betas, fetched when opening /beta in the app. */
@@ -158,7 +164,7 @@ const SettingsPane = lazy(() => import('./SettingsPane').then((m) => ({ default:
 const HOME: Place = { mode: 'home' }
 
 /** What a window's bar names the page by; Chat names itself in the sidebar. */
-const TITLES: Record<string, string> = { home: 'Home', inbox: 'Inbox', mail: 'Mail', activity: 'Activity', briefing: 'Briefing', schedule: 'Schedule', dev: 'Dev', design: 'Design', studio: 'Studio', flow: 'Flow', learn: 'Learn', tabs: 'Tabs', research: 'Science', cyber: 'Cyber' }
+const TITLES: Record<string, string> = { home: 'Home', inbox: 'Inbox', mail: 'Mail', dataroom: 'Data Room', esign: 'eSign', captable: 'CapTable', activity: 'Activity', briefing: 'Briefing', schedule: 'Schedule', dev: 'Dev', design: 'Design', studio: 'Studio', flow: 'Flow', learn: 'Learn', tabs: 'Tabs', research: 'Science', cyber: 'Cyber' }
 
 /**
  * The window's bar, for a host that is a window of its own: `inset` px kept
@@ -319,9 +325,9 @@ function Window({ bar, betas, topRightInset }: Hosted) {
   const at = place(here) ?? HOME
   const mode = at.mode
   const activeCatalogApp = useMemo(() => catalogAppForRoute(here), [here])
-  // Mail draws its own dedicated Mailboxes / Accounts / Agent Mailboxes sidebar inside its pane,
-  // so the outer shell sidebar collapses on `/mail` to prevent duplicated sidebars and Compose chrome.
-  const alone = mode === 'mail'
+  // Mail, Dataroom, eSign, and CapTable draw their own dedicated internal navigation/master-detail panes,
+  // so the outer shell sidebar collapses to prevent duplicated chrome.
+  const alone = mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable'
   // The hosted app the address names (lib/hosted), for the rail to light.
   const inside = at.mode === 'hosted' ? at.id : null
   const where = at.mode === 'dev' ? at.at : null
@@ -500,10 +506,10 @@ function Window({ bar, betas, topRightInset }: Hosted) {
   // Another organization: picked, and the app opened in it at the mode's New.
   const org = (o: string) => {
     pick(o)
-    window.location.assign(mode === 'home' ? HOME_ROUTE : mode === 'inbox' ? INBOX : mode === 'mail' ? MAIL : mode === 'activity' ? ACTIVITY : mode === 'briefing' ? BRIEFING : mode === 'schedule' ? SCHEDULE : mode === 'dev' ? app('') : mode === 'design' ? design('') : mode === 'studio' ? studio('') : mode === 'flow' ? flow('') : mode === 'learn' ? LEARN : mode === 'tabs' ? TERMINALS : mode === 'research' ? SCIENCE : mode === 'cyber' ? CYBER : inside ? hosted(inside) : talk())
+    window.location.assign(mode === 'home' ? HOME_ROUTE : mode === 'inbox' ? INBOX : mode === 'mail' ? MAIL : mode === 'dataroom' ? DATAROOM : mode === 'esign' ? ESIGN : mode === 'captable' ? CAPTABLE : mode === 'activity' ? ACTIVITY : mode === 'briefing' ? BRIEFING : mode === 'schedule' ? SCHEDULE : mode === 'dev' ? app('') : mode === 'design' ? design('') : mode === 'studio' ? studio('') : mode === 'flow' ? flow('') : mode === 'learn' ? LEARN : mode === 'tabs' ? TERMINALS : mode === 'research' ? SCIENCE : mode === 'cyber' ? CYBER : inside ? hosted(inside) : talk())
   }
   const sidebar =
-    mode === 'beta' || mode === 'hosted' || mode === 'mail'
+    mode === 'beta' || mode === 'hosted' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable'
       ? []
       : mode === 'home' || mode === 'inbox' || mode === 'activity' || mode === 'briefing' || mode === 'schedule'
         ? pulseNav(mode, move, t)
@@ -974,6 +980,30 @@ function Window({ bar, betas, topRightInset }: Hosted) {
                     <YStack flex={1} minH={0} height="100%">
                       <Suspense fallback={null}>
                         <MailPane onNavigate={move} />
+                      </Suspense>
+                    </YStack>
+                  </YStack>
+                ) : mode === 'dataroom' ? (
+                  <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
+                    <YStack flex={1} minH={0} height="100%">
+                      <Suspense fallback={null}>
+                        <DataroomPane onNavigate={move} />
+                      </Suspense>
+                    </YStack>
+                  </YStack>
+                ) : mode === 'esign' ? (
+                  <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
+                    <YStack flex={1} minH={0} height="100%">
+                      <Suspense fallback={null}>
+                        <EsignPane onNavigate={move} />
+                      </Suspense>
+                    </YStack>
+                  </YStack>
+                ) : mode === 'captable' ? (
+                  <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
+                    <YStack flex={1} minH={0} height="100%">
+                      <Suspense fallback={null}>
+                        <CapTablePane onNavigate={move} />
                       </Suspense>
                     </YStack>
                   </YStack>

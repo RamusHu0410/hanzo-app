@@ -115,11 +115,33 @@ export const SCIENCE = '/science'
 export const CYBER = '/cyber'
 export const LEARN = '/learn'
 export const MAIL = '/mail'
+export const DATAROOM = '/dataroom'
+export const ESIGN = '/esign'
+export const SIGN = '/sign'
+export const CAPTABLE = '/captable'
 
 /** Hanzo Mail at `/mail` or `/mail/<at>`. */
 export const mail = (at?: string): string => {
   const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
   return clean ? `${MAIL}/${clean}` : MAIL
+}
+
+/** Hanzo Dataroom at `/dataroom` or `/dataroom/<at>`. */
+export const dataroom = (at?: string): string => {
+  const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
+  return clean ? `${DATAROOM}/${clean}` : DATAROOM
+}
+
+/** Hanzo eSign at `/esign` or `/esign/<at>`. */
+export const esign = (at?: string): string => {
+  const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
+  return clean ? `${ESIGN}/${clean}` : ESIGN
+}
+
+/** Hanzo CapTable at `/captable` or `/captable/<at>`. */
+export const captable = (at?: string): string => {
+  const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
+  return clean ? `${CAPTABLE}/${clean}` : CAPTABLE
 }
 
 /** Learn (Hanzo University) at `/learn` or `/learn/<slug>`. */
@@ -244,6 +266,9 @@ export type Place =
   | { mode: 'cyber'; tab?: CyberSubroute }
   | { mode: 'learn'; slug: string | null }
   | { mode: 'mail'; at: string }
+  | { mode: 'dataroom'; at: string }
+  | { mode: 'esign'; at: string }
+  | { mode: 'captable'; at: string }
   | { mode: 'beta'; app?: string }
   | { mode: 'hosted'; id: string }
 
@@ -323,6 +348,18 @@ export function place(pathname: string): Place | null {
   if (p === MAIL || p.startsWith(`${MAIL}/`)) {
     return { mode: 'mail', at: p.startsWith(`${MAIL}/`) ? p.slice(MAIL.length + 1) : '' }
   }
+  if (p === DATAROOM || p.startsWith(`${DATAROOM}/`)) {
+    return { mode: 'dataroom', at: p.startsWith(`${DATAROOM}/`) ? p.slice(DATAROOM.length + 1) : '' }
+  }
+  if (p === ESIGN || p.startsWith(`${ESIGN}/`)) {
+    return { mode: 'esign', at: p.startsWith(`${ESIGN}/`) ? p.slice(ESIGN.length + 1) : '' }
+  }
+  if (p === SIGN || p.startsWith(`${SIGN}/`)) {
+    return { mode: 'esign', at: p.startsWith(`${SIGN}/`) ? p.slice(SIGN.length + 1) : '' }
+  }
+  if (p === CAPTABLE || p.startsWith(`${CAPTABLE}/`)) {
+    return { mode: 'captable', at: p.startsWith(`${CAPTABLE}/`) ? p.slice(CAPTABLE.length + 1) : '' }
+  }
   if (p === BETA) return { mode: 'beta' }
   if (p === LIBRARY || p.startsWith(`${LIBRARY}/`)) {
     const rest = p.slice(LIBRARY.length)
@@ -372,6 +409,9 @@ export function page(pathname: string): string {
   if (at.mode === 'cyber') return at.tab ? `${CYBER}/${at.tab}` : CYBER
   if (at.mode === 'learn') return at.slug ? `${LEARN}/:slug` : LEARN
   if (at.mode === 'mail') return MAIL
+  if (at.mode === 'dataroom') return DATAROOM
+  if (at.mode === 'esign') return ESIGN
+  if (at.mode === 'captable') return CAPTABLE
   if (at.mode === 'design') return DESIGN
   if (at.mode === 'studio') return STUDIO
   if (at.mode === 'flow') return FLOW

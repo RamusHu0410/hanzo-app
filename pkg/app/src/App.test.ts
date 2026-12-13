@@ -113,6 +113,9 @@ vi.mock('./lib/host', () => ({
   LEARN: '/learn',
   learn: (slug?: string) => (slug ? `/learn/${slug}` : '/learn'),
   MAIL: '/mail',
+  DATAROOM: '/dataroom',
+  ESIGN: '/esign',
+  CAPTABLE: '/captable',
   talk: () => '/chat',
   visit: () => {},
   place: (p: string) =>
@@ -144,7 +147,13 @@ vi.mock('./lib/host', () => ({
                   ? { mode: 'learn', slug: p.startsWith('/learn/') ? p.slice('/learn/'.length) : null }
                   : p === '/mail' || p.startsWith('/mail/')
                     ? { mode: 'mail', at: p.startsWith('/mail/') ? p.slice('/mail/'.length) : '' }
-                    : p === '/apps/crm'
+                    : p === '/dataroom' || p.startsWith('/dataroom/')
+                      ? { mode: 'dataroom', at: p.startsWith('/dataroom/') ? p.slice('/dataroom/'.length) : '' }
+                      : p === '/esign' || p.startsWith('/esign/') || p === '/sign' || p.startsWith('/sign/')
+                        ? { mode: 'esign', at: '' }
+                        : p === '/captable' || p.startsWith('/captable/')
+                          ? { mode: 'captable', at: p.startsWith('/captable/') ? p.slice('/captable/'.length) : '' }
+                          : p === '/apps/crm'
                       ? { mode: 'hosted', id: 'crm' }
                       : null,
 }))
@@ -166,6 +175,9 @@ vi.mock('./learn/nav', () => ({ learnNav: () => [{ id: 'learn', label: '', links
 vi.mock('./Home', () => ({ Home: stub('home-pane') }))
 vi.mock('./Inbox', () => ({ default: ({ focus }: { focus?: string }) => createElement('div', { 'data-slot': 'inbox-pane', 'data-focus': focus ?? 'all' }), Inbox: ({ focus }: { focus?: string }) => createElement('div', { 'data-slot': 'inbox-pane', 'data-focus': focus ?? 'all' }) }))
 vi.mock('./Mail', () => ({ default: stub('mail-pane'), Mail: stub('mail-pane') }))
+vi.mock('./Dataroom', () => ({ default: stub('dataroom-pane'), Dataroom: stub('dataroom-pane') }))
+vi.mock('./Esign', () => ({ default: stub('esign-pane'), Esign: stub('esign-pane') }))
+vi.mock('./CapTable', () => ({ default: stub('captable-pane'), CapTable: stub('captable-pane') }))
 vi.mock('./pulse/ActivityPane', () => ({ default: stub('activity-pane'), ActivityPane: stub('activity-pane') }))
 vi.mock('./pulse/BriefingPane', () => ({ default: stub('briefing-pane'), BriefingPane: stub('briefing-pane') }))
 vi.mock('./pulse/SchedulePane', () => ({ default: stub('schedule-pane'), SchedulePane: stub('schedule-pane') }))
@@ -319,6 +331,19 @@ describe('Betas and hosted apps keep the sidebar column', () => {
     expect(draw('/activity')).toContain('data-slot="activity-pane"')
     expect(draw('/briefing')).toContain('data-slot="briefing-pane"')
     expect(draw('/schedule')).toContain('data-slot="schedule-pane"')
+  })
+
+  test('Dataroom (/dataroom), eSign (/esign, /sign), and CapTable (/captable) mount cleanly inside the app shell', async () => {
+    draw('/dataroom')
+    draw('/esign')
+    draw('/sign')
+    draw('/captable')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(draw('/dataroom')).toContain('data-slot="dataroom-pane"')
+    expect(draw('/esign')).toContain('data-slot="esign-pane"')
+    expect(draw('/sign')).toContain('data-slot="esign-pane"')
+    expect(draw('/captable')).toContain('data-slot="captable-pane"')
   })
 })
 

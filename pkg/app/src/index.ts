@@ -14,5 +14,11 @@ export { Host, Look, Rooms, useHost, useLook, useOrg, useRooms } from './host'
 export type { Router, Link, HostProps, RoomsProps } from './host'
 export { dispatchTabsAction } from './tabsAction'
 export * from './lib/local-fs'
+// Clean-room business workspace API clients & folder tree helpers (Node-safe, zero UI/RN imports;
+// cross-platform GUI workspaces load via @hanzo/app/Dataroom, @hanzo/app/Esign, @hanzo/app/CapTable).
+export * from './dataroom/api'
+export * from './dataroom/tree'
+export * from './esign/api'
+export * from './captable/api'
 // Desktop UI loads through @hanzo/app/WindowControls and @hanzo/app/Editor; keep the root usable
 // by Node tools without loading @hanzo/ui and React Native.

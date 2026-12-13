@@ -1081,7 +1081,13 @@ export function Sidebar({
           ? t('Inbox')
           : mode === 'mail'
             ? t('Mail')
-            : mode === 'activity'
+            : mode === 'dataroom'
+              ? t('Data Room')
+              : mode === 'esign'
+                ? t('eSign')
+                : mode === 'captable'
+                  ? t('CapTable')
+                  : mode === 'activity'
               ? t('Activity')
               : mode === 'briefing'
                 ? t('Briefing')
@@ -1302,8 +1308,11 @@ export function Sidebar({
         mode !== 'activity' &&
         mode !== 'briefing' &&
         mode !== 'schedule' &&
-        mode !== 'mail'))
-  const showRecents = !(mode === 'home' || mode === 'inbox' || mode === 'mail' || mode === 'activity' || mode === 'briefing' || mode === 'schedule' || mode === 'hosted' || mode === 'beta' || mode === 'research' || mode === 'cyber' || mode === 'learn' || mode === 'tabs' || mode === 'flow' || anon || at)
+        mode !== 'mail' &&
+        mode !== 'dataroom' &&
+        mode !== 'esign' &&
+        mode !== 'captable'))
+  const showRecents = !(mode === 'home' || mode === 'inbox' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'activity' || mode === 'briefing' || mode === 'schedule' || mode === 'hosted' || mode === 'beta' || mode === 'research' || mode === 'cyber' || mode === 'learn' || mode === 'tabs' || mode === 'flow' || anon || at)
 
   return (
     <TooltipProvider delay={120}>
