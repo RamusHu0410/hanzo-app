@@ -179,18 +179,23 @@ export function DevScope({
   const [using, setUsing] = useState<DevRuntime | null>(null)
   const usingRef = useRef<DevRuntime | null>(null)
   usingRef.current = using
+  const hostRef = useRef(host)
+  hostRef.current = host
+  const hostApi = host?.api ?? ''
+  const hostOrg = host?.org ?? ''
+  const hostToken = host?.token?.() ?? ''
   useEffect(() => {
     return () => {
-      if (usingRef.current) void release(usingRef.current, host)
+      if (usingRef.current) void release(usingRef.current, hostRef.current)
     }
-  }, [host])
+  }, [])
   useEffect(() => {
     if (!on) return
     const ctl = new AbortController()
-    void machines(ctl.signal, host).then((m) => !ctl.signal.aborted && setLinked(m))
+    void machines(ctl.signal, hostRef.current).then((m) => !ctl.signal.aborted && setLinked(m))
     setChosen(remembered())
     return () => ctl.abort()
-  }, [on, host])
+  }, [on, hostApi, hostOrg, hostToken])
   const environments = environmentsOf(t, linked, skip, host)
   const environment = environments.some((e) => e.id === chosen) ? chosen : 'cloud'
   // A thread of a Mac is open (a reload, a shared link): the first Mac that is there.

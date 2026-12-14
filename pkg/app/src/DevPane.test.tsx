@@ -212,6 +212,63 @@ describe('environments', () => {
     act(() => root.unmount())
     container.remove()
   })
+
+  test('DevScope fetches /v1/machines once without aborting when host object identity churns with the same api/org/token', async () => {
+    const signals: AbortSignal[] = []
+    let machineCalls = 0
+    let deleteCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const p = new URL(url).pathname
+        if (p === '/v1/machines') {
+          machineCalls++
+          if (init?.signal) signals.push(init.signal)
+          return Response.json({ machines: [{ id: 'src_ra', name: 'ra', state: 'online', zap: 'https://zap.hanzo.ai/v1/dev/zap/src_ra' }] })
+        }
+        if (p === '/v1/dev/sessions' && init?.method === 'POST') {
+          return Response.json({ id: 'cell-1', zap: 'https://cell.test/zap', sandbox: 'sb-1' })
+        }
+        if (p.startsWith('/v1/dev/sessions/') && init?.method === 'DELETE') {
+          deleteCalls++
+          return new Response('', { status: 204 })
+        }
+        return new Response('', { status: 404 })
+      }),
+    )
+    let seen: ReturnType<typeof useScope>
+    const Probe = () => {
+      seen = useScope()
+      return null
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const makeHost = (path: string) => ({ api: 'https://api.test', org: 'hanzo', token: () => 'jwt', path, go: () => {} }) as never
+    await act(async () => {
+      root.render(createElement(DevScope, { active: true, path: '/chat', host: makeHost('/chat') }, createElement(Probe)))
+    })
+    for (const nextPath of ['/chat', '/dev', '/dev/projects', '/chat/t-1', '/dev']) {
+      await act(async () => {
+        root.render(createElement(DevScope, { active: true, path: nextPath, host: makeHost(nextPath) }, createElement(Probe)))
+      })
+    }
+    expect(machineCalls).toBe(1)
+    expect(signals.every((s) => !s.aborted)).toBe(true)
+    expect(seen?.environments.map((e) => e.id)).toEqual(['cloud', 'src_ra'])
+
+    // Leasing a cloud cell must not release it when host identity churns; only on unmount.
+    await act(async () => {
+      await seen?.handoff(seen.environments[0]!, 'Run tests')
+    })
+    await act(async () => {
+      root.render(createElement(DevScope, { active: true, path: '/dev', host: makeHost('/dev') }, createElement(Probe)))
+    })
+    expect(deleteCalls).toBe(0)
+    act(() => root.unmount())
+    expect(deleteCalls).toBe(1)
+    container.remove()
+  })
 })
 
 describe('chat thread navigation (hanzo-inc/app issue 528)', () => {
