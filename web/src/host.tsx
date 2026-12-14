@@ -6,6 +6,8 @@ import { IamProvider, useIam } from '@hanzo/iam/react'
 import { configure, Look, Rooms, type Link, type Router } from '@hanzo/app'
 import { App } from '@hanzo/app/App'
 import { DevOpenRoute, isDevOpenPath } from '@hanzo/app/DevOpen'
+import { PublicSigningView } from '@hanzo/app/esign/SignerStudio'
+import { parsePublicSignPath } from '@hanzo/app/esign/api'
 import { AppErrorBoundary } from '@hanzo/app/FeedbackDialog'
 import { OAuthReturnRoute } from '@hanzo/app/OAuthReturnRoute'
 import { resolveI18nAccount, resolveI18nUserId } from '@hanzo/app/lib/i18n-account'
@@ -395,6 +397,26 @@ function OssShell() {
     )
   }
 
+  const publicSignRoute = pathname.startsWith('/sign/') ? parsePublicSignPath(pathname) : null
+  if (publicSignRoute) {
+    return (
+      <AppErrorBoundary
+        apiBase={endpoints.apiOrigin}
+        resetKey={pathname}
+        onHome={() => router.replace('/')}
+      >
+        <YStack flex={1} height="100dvh" bg="$background">
+          <PublicSigningView
+            orgSlug={publicSignRoute.org}
+            signingToken={publicSignRoute.token}
+            requestContext={{ baseUrl: endpoints.apiOrigin }}
+            onBack={() => router.push('/esign')}
+          />
+        </YStack>
+      </AppErrorBoundary>
+    )
+  }
+
   return (
     <AppErrorBoundary
       apiBase={endpoints.apiOrigin}
@@ -403,7 +425,7 @@ function OssShell() {
     >
       <Rooms router={router} path={pathname} route={pathname} Link={Anchor}>
         <OssPlacementBar placement={placement} caps={caps} onSwitchPlacement={handleSwitchPlacement} />
-        <App topRightInset={230} />
+        <App topRightInset={280} />
       </Rooms>
     </AppErrorBoundary>
   )

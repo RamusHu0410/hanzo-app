@@ -88,6 +88,7 @@ describe('Hanzo Dataroom (@hanzo/gui workspace)', () => {
         url: 'https://dataroom.hanzo.ai/view/lnk_seed',
         emailRequired: true,
         allowDownload: false,
+        enableWatermark: true,
         passwordProtected: false,
         viewCount: 7,
         active: true,
@@ -237,6 +238,8 @@ describe('Hanzo Dataroom (@hanzo/gui workspace)', () => {
           requiresAuth: false,
           authenticated: true,
           allowDownload: false,
+          enableWatermark: true,
+          viewerEmail: body?.email || 'partner@vc.com',
           dataroom: { id: 'dr_1', name: 'Series A Data Room' },
           documents: [
             {
@@ -312,6 +315,21 @@ describe('Hanzo Dataroom (@hanzo/gui workspace)', () => {
 
     expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/dataroom/view/lnk_seed/authenticate')).toBe(true)
     expect(document.querySelector('[data-slot="dataroom-preview-content"]')?.textContent).toContain('Hanzo_Series_A_Deck.pdf')
+
+    // 5. Open watermarked PDF preview drawer with downloads disabled and verify page navigation
+    expect(document.querySelector('[data-slot="workspace-bar"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="dataroom-toolbar"]')).not.toBeNull()
+    await tap(document.querySelector('[data-slot="dataroom-preview-open-doc-doc_deck"]')!)
+    await settle(120)
+    expect(document.querySelector('[data-slot="dataroom-doc-preview"]')).not.toBeNull()
+    const wmText = document.querySelector('[data-slot="dataroom-watermark-overlay"]')?.textContent ?? ''
+    expect(wmText).toContain('partner@vc.com')
+    expect(wmText).toContain('CONFIDENTIAL — DO NOT DISTRIBUTE')
+    expect(document.querySelector('[data-slot="dataroom-preview-download-locked"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="dataroom-preview-page-indicator"]')?.textContent).toContain('Page 1 of 24')
+    await tap(document.querySelector('[data-slot="dataroom-preview-next-page"]')!)
+    await settle(80)
+    expect(document.querySelector('[data-slot="dataroom-preview-page-indicator"]')?.textContent).toContain('Page 2 of 24')
   })
 
   test('creates a new data room with Link Google Shared Drive toggle enabled', async () => {

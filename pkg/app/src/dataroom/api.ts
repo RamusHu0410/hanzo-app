@@ -97,6 +97,7 @@ export interface DataroomShareLink {
   url?: string
   emailRequired: boolean
   allowDownload: boolean
+  enableWatermark: boolean
   passwordProtected: boolean
   viewCount: number
   expiresAt?: string | null
@@ -154,6 +155,7 @@ export interface CreateShareLinkInput {
   name?: string
   emailRequired?: boolean
   allowDownload?: boolean
+  enableWatermark?: boolean
   password?: string
   expiresAt?: string
 }
@@ -164,6 +166,8 @@ export interface DataroomLinkView {
   emailRequired: boolean
   passwordRequired: boolean
   allowDownload: boolean
+  enableWatermark: boolean
+  viewerEmail?: string
   authenticated?: boolean
   viewerToken?: string
   dataroom?: {
@@ -323,6 +327,7 @@ function normalizeShareLink(raw: unknown): DataroomShareLink {
     url: typeof r.url === 'string' ? r.url : undefined,
     emailRequired: Boolean(r.emailRequired ?? r.email_required ?? r.emailProtected),
     allowDownload: Boolean(r.allowDownload ?? r.allow_download ?? true),
+    enableWatermark: Boolean(r.enableWatermark ?? r.enable_watermark ?? r.watermark ?? false),
     passwordProtected: Boolean(r.passwordProtected ?? r.password_protected ?? r.hasPassword ?? r.password),
     viewCount: typeof (r.viewCount ?? r.view_count ?? r.views) === 'number' ? Number(r.viewCount ?? r.view_count ?? r.views) : 0,
     expiresAt: typeof (r.expiresAt ?? r.expires_at) === 'string' ? String(r.expiresAt ?? r.expires_at) : null,
@@ -520,6 +525,8 @@ export async function viewShareLink(
     emailRequired: Boolean(data.emailRequired ?? data.email_required ?? false),
     passwordRequired: Boolean(data.passwordRequired ?? data.password_required ?? false),
     allowDownload: data.allowDownload !== false && data.allow_download !== false,
+    enableWatermark: Boolean(data.enableWatermark ?? data.enable_watermark ?? data.watermark ?? false),
+    viewerEmail: typeof (data.viewerEmail ?? data.viewer_email) === 'string' ? String(data.viewerEmail ?? data.viewer_email) : undefined,
     authenticated: data.authenticated !== undefined ? Boolean(data.authenticated) : !data.requiresAuth,
     viewerToken: typeof (data.viewerToken ?? data.token) === 'string' ? String(data.viewerToken ?? data.token) : undefined,
     dataroom: dr
@@ -559,6 +566,10 @@ export async function authenticateShareLink(
     emailRequired: Boolean(data.emailRequired ?? data.email_required ?? false),
     passwordRequired: Boolean(data.passwordRequired ?? data.password_required ?? false),
     allowDownload: data.allowDownload !== false && data.allow_download !== false,
+    enableWatermark: Boolean(data.enableWatermark ?? data.enable_watermark ?? data.watermark ?? false),
+    viewerEmail: typeof (data.viewerEmail ?? data.viewer_email ?? input.email) === 'string'
+      ? String(data.viewerEmail ?? data.viewer_email ?? input.email)
+      : undefined,
     authenticated: true,
     viewerToken: typeof (data.viewerToken ?? data.token) === 'string' ? String(data.viewerToken ?? data.token) : undefined,
     dataroom: dr
@@ -574,5 +585,27 @@ export async function authenticateShareLink(
         ? (dr.documents as unknown[]).map(normalizeDocument)
         : [],
     folders: Array.isArray(data.folders) ? data.folders.map(normalizeFolderNode) : undefined,
+  }
+}
+
+export interface DocumentDwellEvent {
+  documentId: string
+  linkId?: string
+  page: number
+  durationMs: number
+  viewerEmail?: string
+}
+
+export async function recordDocumentDwell(
+  event: DocumentDwellEvent,
+  ctx: DataroomRequestContext = {},
+): Promise<void> {
+  const path = event.linkId
+    ? `/v1/dataroom/view/${encodeURIComponent(event.linkId)}/events`
+    : `/v1/dataroom/documents/${encodeURIComponent(event.documentId)}/views`
+  try {
+    await requestJson<unknown>(path, { method: 'POST', body: event }, ctx)
+  } catch {
+    // Telemetry is best-effort and must never interrupt document viewing.
   }
 }

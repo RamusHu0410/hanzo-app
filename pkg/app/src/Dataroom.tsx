@@ -55,6 +55,7 @@ import {
   linkDataroomDrive,
   listDatarooms,
   listShareLinks,
+  recordDocumentDwell,
   syncDataroomDrive,
   viewShareLink,
   type DataroomDetail,
@@ -66,7 +67,9 @@ import {
   type DataroomRequestContext,
   type DataroomShareLink,
   type DataroomSummary,
+  type DocumentDwellEvent,
 } from './dataroom/api'
+import { DocumentPreview } from './dataroom/DocumentPreview'
 import {
   buildFolderTree,
   countTreeDocuments,
@@ -281,8 +284,18 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
   const [linkName, setLinkName] = useState('')
   const [linkEmailRequired, setLinkEmailRequired] = useState(true)
   const [linkAllowDownload, setLinkAllowDownload] = useState(false)
+  const [linkEnableWatermark, setLinkEnableWatermark] = useState(true)
   const [linkPassword, setLinkPassword] = useState('')
   const [submittingLink, setSubmittingLink] = useState(false)
+
+  // In-browser document preview drawer state
+  const [previewDoc, setPreviewDoc] = useState<{
+    doc: DataroomDocument
+    enableWatermark: boolean
+    allowDownload: boolean
+    viewerEmail?: string
+    linkId?: string
+  } | null>(null)
 
   // Native link preview state
   const [previewLinkId, setPreviewLinkId] = useState<string | null>(null)
@@ -329,6 +342,7 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
         setLinks(roomLinks.length > 0 ? roomLinks : roomDetail.links ?? [])
         setSelectedFolderPath('')
         setSelectedDocId(null)
+        setPreviewDoc(null)
 
         // Auto-expand top-level folders so nested hierarchy is immediately browsable
         const tree = buildFolderTree(roomDetail.documents, roomDetail.folders)
@@ -502,6 +516,7 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
           name: linkName.trim() || undefined,
           emailRequired: linkEmailRequired,
           allowDownload: linkAllowDownload,
+          enableWatermark: linkEnableWatermark,
           password: linkPassword.trim() || undefined,
         },
         ctx,
@@ -516,7 +531,7 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
     } finally {
       setSubmittingLink(false)
     }
-  }, [ctx, linkAllowDownload, linkEmailRequired, linkName, linkPassword, selectedRoomId, submittingLink, t])
+  }, [ctx, linkAllowDownload, linkEmailRequired, linkEnableWatermark, linkName, linkPassword, selectedRoomId, submittingLink, t])
 
   const openLinkPreview = useCallback(
     async (linkId: string) => {
@@ -582,6 +597,13 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
     if (!url || typeof window === 'undefined') return
     window.open(url, '_blank', 'noopener,noreferrer')
   }, [])
+
+  const handleDwellEvent = useCallback(
+    (evt: DocumentDwellEvent) => {
+      void recordDocumentDwell(evt, ctx)
+    },
+    [ctx],
+  )
 
   if (loading && rooms.length === 0) {
     return <DataroomSkeleton label={t('Loading data rooms')} />
@@ -742,13 +764,13 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
 
   return (
     <YStack data-slot="dataroom-workspace" flex={1} minH={0} minW={0} overflow="hidden" bg="$background">
-      {/* Top header */}
+      {/* Row 1: Top workspace title bar (reserves top-right inset for floating host chrome) */}
       <XStack
+        data-slot="workspace-bar"
         minH={50}
         shrink={0}
         items="center"
         justify="space-between"
-        flexWrap="wrap"
         px="$3"
         py="$2"
         gap="$2"
@@ -778,8 +800,23 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
             {t('Data Room')}
           </Text>
         </XStack>
+      </XStack>
 
-        <XStack items="center" gap="$2">
+      {/* Row 2: Dedicated action toolbar — zero collision with floating chrome on desktop & clean wrap on mobile */}
+      <XStack
+        data-slot="dataroom-toolbar"
+        shrink={0}
+        items="center"
+        justify="space-between"
+        flexWrap="wrap"
+        px="$3"
+        py="$2"
+        gap="$2"
+        borderBottomWidth={1}
+        borderColor="$edge"
+        bg="$panel"
+      >
+        <XStack items="center" gap="$2" flexWrap="wrap">
           <Button
             size="sm"
             variant="outline"
@@ -1348,7 +1385,22 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                               <Text fontSize="$3" fontWeight="600" color="$ink">
                                 {selectedDoc.name}
                               </Text>
-                              <XStack gap="$2">
+                              <XStack gap="$2" flexWrap="wrap">
+                                <Button
+                                  size="sm"
+                                  data-slot="dataroom-doc-open-preview-btn"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      doc: selectedDoc,
+                                      enableWatermark: true,
+                                      allowDownload: true,
+                                      viewerEmail: 'owner@hanzo.ai',
+                                    })
+                                  }
+                                >
+                                  <Eye size={13} aria-hidden />
+                                  {t('Preview PDF')}
+                                </Button>
                                 {selectedDoc.downloadUrl ? (
                                   <Button size="sm" variant="outline" onClick={() => openExternal(selectedDoc.downloadUrl)}>
                                     <Download size={13} aria-hidden />
@@ -1451,6 +1503,18 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                             aria-label={t('Allow file downloads')}
                           />
                         </XStack>
+                        <XStack items="center" justify="space-between" gap="$2">
+                          <Text fontSize="$2" color="$ink">
+                            {t('Dynamic viewer watermark')}
+                          </Text>
+                          <Switch
+                            checked={linkEnableWatermark}
+                            onCheckedChange={setLinkEnableWatermark}
+                            size="sm"
+                            aria-label={t('Dynamic viewer watermark')}
+                            data-slot="dataroom-link-watermark-toggle"
+                          />
+                        </XStack>
                         <XStack gap="$2" justify="flex-end">
                           <Button size="sm" variant="ghost" onClick={() => setCreatingLink(false)}>
                             {t('Cancel')}
@@ -1540,6 +1604,13 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                                   {link.allowDownload ? t('Downloads enabled') : t('View only')}
                                 </Text>
                               </XStack>
+                              {link.enableWatermark ? (
+                                <XStack px="$2" py="$0.5" rounded="$2" bg="$raised">
+                                  <Text fontSize="$1" color="$ink">
+                                    {t('Watermarked')}
+                                  </Text>
+                                </XStack>
+                              ) : null}
                               <Text fontSize="$1" fontFamily="$mono" color="$faint">
                                 {link.viewCount} {t('views')}
                               </Text>
@@ -1650,22 +1721,55 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                           </Text>
                         ) : (
                           previewData.documents.map((doc) => (
-                            <XStack key={doc.id} items="center" justify="space-between" gap="$2" py="$1">
+                            <XStack key={doc.id} items="center" justify="space-between" gap="$2" py="$1" flexWrap="wrap">
                               <XStack items="center" gap="$2" flex={1} minW={0}>
                                 <FileText size={14} color="var(--muted-foreground)" aria-hidden />
                                 <Text fontSize="$2" color="$ink" numberOfLines={1}>
                                   {doc.folderPath ? `${doc.folderPath}/${doc.name}` : doc.name}
                                 </Text>
                               </XStack>
-                              <Text fontSize="$1" fontFamily="$mono" color="$faint">
-                                {formatBytes(doc.sizeBytes)}
-                              </Text>
+                              <XStack items="center" gap="$2">
+                                <Text fontSize="$1" fontFamily="$mono" color="$faint">
+                                  {formatBytes(doc.sizeBytes)}
+                                </Text>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  data-slot={`dataroom-preview-open-doc-${doc.id}`}
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      doc,
+                                      enableWatermark: previewData.enableWatermark,
+                                      allowDownload: previewData.allowDownload,
+                                      viewerEmail: previewEmail.trim() || previewData.viewerEmail || 'visitor@investor.vc',
+                                      linkId: previewData.linkId,
+                                    })
+                                  }
+                                >
+                                  <Eye size={12} aria-hidden />
+                                  {t('Open')}
+                                </Button>
+                              </XStack>
                             </XStack>
                           ))
                         )}
                       </YStack>
                     ) : null}
                   </YStack>
+                ) : null}
+
+                {/* Inline Watermarked Document Preview Drawer */}
+                {previewDoc ? (
+                  <DocumentPreview
+                    document={previewDoc.doc}
+                    viewerEmail={previewDoc.viewerEmail}
+                    enableWatermark={previewDoc.enableWatermark}
+                    allowDownload={previewDoc.allowDownload}
+                    linkId={previewDoc.linkId}
+                    onDownload={(d) => openExternal(d.downloadUrl)}
+                    onDwellEvent={handleDwellEvent}
+                    onClose={() => setPreviewDoc(null)}
+                  />
                 ) : null}
               </>
             )}

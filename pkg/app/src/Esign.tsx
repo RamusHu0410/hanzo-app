@@ -1,10 +1,16 @@
 'use client'
 
 /**
- * Hanzo eSign (`/esign`, `/sign`) — 100% clean-room, cross-platform `@hanzo/gui`
- * + `@hanzo/ui` electronic signature workspace (HIP-1125).
+ * Hanzo eSign (`/esign`, `/sign`, `/sign/:org/:token`) — 100% clean-room,
+ * cross-platform `@hanzo/gui` + `@hanzo/ui` electronic signature workspace (HIP-1125).
  *
- * Canonical first-party API only (`/v1/esign/*`).
+ * Includes:
+ *   - Desktop split-pane envelope list + detail/studio workspace
+ *   - Real PDF upload (`pdfBase64` + page count)
+ *   - Interactive PDF Studio with click-to-place `%` fields (`SIGNATURE`, `INITIALS`, `DATE`, `TEXT`)
+ *   - Draw / Type Signature Pad
+ *   - Public recipient token signing mode (`/sign/:org/:token`)
+ *   - Cryptographic audit trail with real action names
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -26,24 +32,32 @@ import {
   Clock,
   Download,
   FilePenLine,
+  FileText,
   History,
+  PenTool,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
+  Upload,
+  UserPlus,
   Users,
 } from 'lucide-react'
 import { StateCard } from './StateCard'
 import { plainly } from './failure'
 import {
+  addEsignField,
+  addEsignRecipient,
   createEsignDocument,
   getEsignAuditTrail,
   getEsignDocument,
   getEsignDownload,
   listEsignDocuments,
+  parsePublicSignPath,
   sendEsignDocument,
   voidEsignDocument,
+  type CreateEsignFieldInput,
   type CreateEsignRecipientInput,
   type EsignAuditEvent,
   type EsignDocument,
@@ -51,10 +65,18 @@ import {
   type EsignRequestContext,
   type EsignSigningOrder,
 } from './esign/api'
+import {
+  FieldPlacementStudio,
+  pickPdfFile,
+  PublicSigningView,
+  SignaturePad,
+  type UploadedPdfPayload,
+} from './esign/SignerStudio'
 
 const FOCUS_RING = { outlineWidth: 2, outlineStyle: 'solid', outlineColor: 'var(--ring)' } as const
 
 type StatusFilter = 'ALL' | 'DRAFT' | 'PENDING' | 'COMPLETED' | 'REJECTED'
+type DetailTab = 'overview' | 'studio' | 'pad'
 
 const STATUS_FILTERS: readonly { id: StatusFilter; label: string }[] = [
   { id: 'ALL', label: 'All' },
@@ -116,7 +138,7 @@ function EsignSkeleton({ label }: { label: string }) {
     >
       <YStack
         display="none"
-        $md={{ display: 'flex', width: 320, shrink: 0, borderInlineEndWidth: 1 }}
+        $md={{ display: 'flex', width: 320, minW: 320, shrink: 0, borderInlineEndWidth: 1 }}
         borderColor="$edge"
         p="$3"
         gap="$2.5"
@@ -137,37 +159,60 @@ function EsignSkeleton({ label }: { label: string }) {
 export interface EsignProps {
   /** Optional request context override for tests & multi-surface hosts. */
   requestContext?: EsignRequestContext
+  /** Optional sub-route (`:org/:token` for public token signing, or `:docId`). */
+  routeAt?: string
   /** Optional navigation callback. */
   onNavigate?: (path: string) => void
 }
 
-export function Esign({ requestContext }: EsignProps = {}) {
+export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps = {}) {
   const { t, locale } = useI18n()
   const ctx = useMemo<EsignRequestContext>(() => requestContext ?? {}, [requestContext])
+
+  const initialPublicRoute = useMemo(() => parsePublicSignPath(routeAt), [routeAt])
+  const [activePublicSign, setActivePublicSign] = useState<{ org: string; token: string } | null>(initialPublicRoute)
+
+  useEffect(() => {
+    setActivePublicSign(initialPublicRoute)
+  }, [initialPublicRoute])
 
   const [documents, setDocuments] = useState<EsignDocument[]>([])
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedDetail, setSelectedDetail] = useState<EsignDocument | null>(null)
   const [auditEvents, setAuditEvents] = useState<EsignAuditEvent[]>([])
+  const [detailTab, setDetailTab] = useState<DetailTab>('overview')
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
-  const [busyAction, setBusyAction] = useState<'send' | 'void' | 'download' | null>(null)
+  const [busyAction, setBusyAction] = useState<'send' | 'void' | 'download' | 'field' | 'recipient' | null>(null)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
+
+  // Local uploaded PDF preview per document id
+  const [localPdfMap, setLocalPdfMap] = useState<Record<string, UploadedPdfPayload>>({})
 
   // Create envelope form
   const [creating, setCreating] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newMessage, setNewMessage] = useState('')
   const [newSigningOrder, setNewSigningOrder] = useState<EsignSigningOrder>('PARALLEL')
+  const [newPdf, setNewPdf] = useState<UploadedPdfPayload | null>(null)
   const [newRecipients, setNewRecipients] = useState<CreateEsignRecipientInput[]>([
     { name: '', email: '', role: 'SIGNER', signingOrder: 1 },
   ])
   const [submitting, setSubmitting] = useState(false)
 
+  // Inline add-recipient form for existing draft
+  const [addingRecipient, setAddingRecipient] = useState(false)
+  const [extraRecName, setExtraRecName] = useState('')
+  const [extraRecEmail, setExtraRecEmail] = useState('')
+
+  // Adopted signature preview for studio quick test
+  const [adoptedSignature, setAdoptedSignature] = useState<string | null>(null)
+
   const loadDocuments = useCallback(async () => {
+    if (activePublicSign) return
     setLoading(true)
     setError(null)
     try {
@@ -182,7 +227,7 @@ export function Esign({ requestContext }: EsignProps = {}) {
     } finally {
       setLoading(false)
     }
-  }, [ctx, t])
+  }, [activePublicSign, ctx, t])
 
   useEffect(() => {
     void loadDocuments()
@@ -207,13 +252,13 @@ export function Esign({ requestContext }: EsignProps = {}) {
   )
 
   useEffect(() => {
-    if (!selectedId) {
+    if (!selectedId || activePublicSign) {
       setSelectedDetail(null)
       setAuditEvents([])
       return
     }
     void loadDetail(selectedId)
-  }, [selectedId, loadDetail])
+  }, [activePublicSign, selectedId, loadDetail])
 
   const filteredDocuments = useMemo(() => {
     if (statusFilter === 'ALL') return documents
@@ -252,6 +297,15 @@ export function Esign({ requestContext }: EsignProps = {}) {
     )
   }, [])
 
+  const handlePickCreatePdf = useCallback(async () => {
+    const picked = await pickPdfFile()
+    if (!picked) return
+    setNewPdf(picked)
+    if (!newTitle.trim()) {
+      setNewTitle(picked.fileName.replace(/\.pdf$/i, ''))
+    }
+  }, [newTitle])
+
   const handleCreate = useCallback(async () => {
     const title = newTitle.trim()
     const validRecipients = newRecipients
@@ -272,16 +326,23 @@ export function Esign({ requestContext }: EsignProps = {}) {
           title,
           message: newMessage.trim() || undefined,
           signingOrder: newSigningOrder,
+          fileName: newPdf?.fileName,
+          pdfBase64: newPdf?.pdfBase64,
+          pageCount: newPdf?.pageCount,
           recipients: validRecipients,
         },
         ctx,
       )
+      if (newPdf) {
+        setLocalPdfMap((prev) => ({ ...prev, [created.id]: newPdf }))
+      }
       setDocuments((prev) => [created, ...prev])
       setSelectedId(created.id)
       setSelectedDetail(created)
       setAuditEvents(created.auditTrail)
       setNewTitle('')
       setNewMessage('')
+      setNewPdf(null)
       setNewRecipients([{ name: '', email: '', role: 'SIGNER', signingOrder: 1 }])
       setCreating(false)
       setMobileDetailOpen(true)
@@ -291,7 +352,63 @@ export function Esign({ requestContext }: EsignProps = {}) {
     } finally {
       setSubmitting(false)
     }
-  }, [ctx, newMessage, newRecipients, newSigningOrder, newTitle, submitting, t])
+  }, [ctx, newMessage, newPdf, newRecipients, newSigningOrder, newTitle, submitting, t])
+
+  const handleAddExtraRecipient = useCallback(async () => {
+    if (!activeDoc || !extraRecEmail.trim() || busyAction) return
+    setBusyAction('recipient')
+    setBanner(null)
+    try {
+      const added = await addEsignRecipient(
+        activeDoc.id,
+        {
+          name: extraRecName.trim() || extraRecEmail.trim(),
+          email: extraRecEmail.trim(),
+          role: 'SIGNER',
+          signingOrder: activeDoc.signingOrder === 'SEQUENTIAL' ? activeDoc.recipients.length + 1 : 1,
+        },
+        ctx,
+      )
+      const updatedDoc: EsignDocument = { ...activeDoc, recipients: [...activeDoc.recipients, added] }
+      setSelectedDetail(updatedDoc)
+      setDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)))
+      setExtraRecName('')
+      setExtraRecEmail('')
+      setAddingRecipient(false)
+      setBanner(t('Added recipient "{name}".', { name: added.name || added.email }))
+    } catch (err) {
+      setBanner(plainly(err, t('this recipient'), t))
+    } finally {
+      setBusyAction(null)
+    }
+  }, [activeDoc, busyAction, ctx, extraRecEmail, extraRecName, t])
+
+  const handlePlaceField = useCallback(
+    async (input: CreateEsignFieldInput) => {
+      if (!activeDoc || busyAction) return
+      setBusyAction('field')
+      setBanner(null)
+      try {
+        const created = await addEsignField(activeDoc.id, input, ctx)
+        const updatedDoc: EsignDocument = { ...activeDoc, fields: [...activeDoc.fields, created] }
+        setSelectedDetail(updatedDoc)
+        setDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)))
+        setBanner(
+          t('Placed {type} field at ({x}%, {y}%) on page {page}.', {
+            type: created.type,
+            x: created.x.toFixed(1),
+            y: created.y.toFixed(1),
+            page: String(created.page),
+          }),
+        )
+      } catch (err) {
+        setBanner(plainly(err, t('this signature field'), t))
+      } finally {
+        setBusyAction(null)
+      }
+    },
+    [activeDoc, busyAction, ctx, t],
+  )
 
   const handleSend = useCallback(async () => {
     if (!activeDoc || busyAction) return
@@ -349,6 +466,27 @@ export function Esign({ requestContext }: EsignProps = {}) {
     }
   }, [activeDoc, busyAction, ctx, t])
 
+  // Public token signing mode (`/sign/:org/:token` or triggered via Sign Now)
+  if (activePublicSign) {
+    return (
+      <PublicSigningView
+        orgSlug={activePublicSign.org}
+        signingToken={activePublicSign.token}
+        requestContext={ctx}
+        onBack={
+          initialPublicRoute
+            ? onNavigate
+              ? () => onNavigate('/esign')
+              : undefined
+            : () => {
+                setActivePublicSign(null)
+                void loadDocuments()
+              }
+        }
+      />
+    )
+  }
+
   if (loading && documents.length === 0) {
     return <EsignSkeleton label={t('Loading eSign envelopes')} />
   }
@@ -369,15 +507,17 @@ export function Esign({ requestContext }: EsignProps = {}) {
     )
   }
 
+  const activeLocalPdf = activeDoc ? localPdfMap[activeDoc.id] : undefined
+
   return (
     <YStack data-slot="esign-workspace" flex={1} minH={0} minW={0} overflow="hidden" bg="$background">
-      {/* Top header */}
+      {/* Row 1: Top workspace title bar (reserves top-right inset for floating host chrome) */}
       <XStack
+        data-slot="workspace-bar"
         minH={50}
         shrink={0}
         items="center"
         justify="space-between"
-        flexWrap="wrap"
         px="$3"
         py="$2"
         gap="$2"
@@ -390,6 +530,49 @@ export function Esign({ requestContext }: EsignProps = {}) {
           <Text render="h1" fontSize="$4" fontWeight="600" color="$ink">
             {t('eSign')}
           </Text>
+        </XStack>
+      </XStack>
+
+      {/* Row 2: Dedicated action toolbar + status filters — zero overlap with floating chrome & clean wrap on mobile */}
+      <XStack
+        data-slot="esign-status-filters"
+        shrink={0}
+        items="center"
+        justify="space-between"
+        flexWrap="wrap"
+        px="$3"
+        py="$2"
+        gap="$2"
+        borderBottomWidth={1}
+        borderColor="$edge"
+        bg="$panel"
+      >
+        <XStack items="center" gap="$1.5" flexWrap="wrap">
+          {STATUS_FILTERS.map((f) => {
+            const active = statusFilter === f.id
+            return (
+              <Box
+                key={f.id}
+                render="button"
+                {...({ type: 'button', 'aria-pressed': active } as object)}
+                data-slot={`esign-filter-${f.id.toLowerCase()}`}
+                onClick={() => setStatusFilter(f.id)}
+                px="$2.5"
+                py="$1"
+                rounded="$2"
+                borderWidth={1}
+                borderColor={active ? 'var(--border-strong)' : '$edge'}
+                bg={active ? '$raised' : 'transparent'}
+                hoverStyle={{ bg: active ? '$raised' : '$hover' }}
+                cursor="pointer"
+                focusVisibleStyle={FOCUS_RING}
+              >
+                <Text fontSize="$1" fontWeight={active ? '600' : '400'} color={active ? '$ink' : '$soft'}>
+                  {t(f.label)}
+                </Text>
+              </Box>
+            )
+          })}
         </XStack>
 
         <XStack items="center" gap="$2" flexWrap="wrap">
@@ -411,44 +594,6 @@ export function Esign({ requestContext }: EsignProps = {}) {
             {t('New Envelope')}
           </Button>
         </XStack>
-      </XStack>
-
-      {/* Status Filter Bar */}
-      <XStack
-        data-slot="esign-status-filters"
-        px="$3"
-        py="$2"
-        gap="$1.5"
-        flexWrap="wrap"
-        borderBottomWidth={1}
-        borderColor="$edge"
-        bg="$panel"
-      >
-        {STATUS_FILTERS.map((f) => {
-          const active = statusFilter === f.id
-          return (
-            <Box
-              key={f.id}
-              render="button"
-              {...({ type: 'button', 'aria-pressed': active } as object)}
-              data-slot={`esign-filter-${f.id.toLowerCase()}`}
-              onClick={() => setStatusFilter(f.id)}
-              px="$2.5"
-              py="$1"
-              rounded="$2"
-              borderWidth={1}
-              borderColor={active ? 'var(--border-strong)' : '$edge'}
-              bg={active ? '$raised' : 'transparent'}
-              hoverStyle={{ bg: active ? '$raised' : '$hover' }}
-              cursor="pointer"
-              focusVisibleStyle={FOCUS_RING}
-            >
-              <Text fontSize="$1" fontWeight={active ? '600' : '400'} color={active ? '$ink' : '$soft'}>
-                {t(f.label)}
-              </Text>
-            </Box>
-          )
-        })}
       </XStack>
 
       {banner ? (
@@ -473,7 +618,7 @@ export function Esign({ requestContext }: EsignProps = {}) {
         </XStack>
       ) : null}
 
-      {/* Create Envelope Form */}
+      {/* Create Envelope Form (with Real PDF Upload) */}
       {creating ? (
         <YStack
           data-slot="esign-create-form"
@@ -483,9 +628,20 @@ export function Esign({ requestContext }: EsignProps = {}) {
           bg="$sunken"
           gap="$3"
         >
-          <Text fontSize="$3" fontWeight="600" color="$ink">
-            {t('Create Signature Envelope')}
-          </Text>
+          <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
+            <Text fontSize="$3" fontWeight="600" color="$ink">
+              {t('Create Signature Envelope')}
+            </Text>
+            <Button
+              size="sm"
+              variant="outline"
+              data-slot="esign-create-upload-pdf-btn"
+              onClick={() => void handlePickCreatePdf()}
+            >
+              <Upload size={13} aria-hidden />
+              {newPdf ? `${newPdf.fileName} (${newPdf.pageCount}p)` : t('Upload PDF')}
+            </Button>
+          </XStack>
           <XStack gap="$2.5" flexWrap="wrap">
             <Input
               aria-label={t('Document title')}
@@ -606,20 +762,30 @@ export function Esign({ requestContext }: EsignProps = {}) {
         <StateCard
           kind="empty"
           title={t('No signature envelopes yet')}
-          detail={t('Create an envelope with parallel or sequential signers, send it for execution, and download the sealed PDF with full audit proof.')}
+          detail={t('Create an envelope with parallel or sequential signers, place signature fields, send for execution, and download the sealed PDF with full audit proof.')}
           actionLabel={t('Create Envelope')}
           onAction={() => setCreating(true)}
           dataSlot="esign-empty"
         />
       ) : (
         <XStack flex={1} minH={0} minW={0} overflow="hidden">
-          {/* Document List */}
+          {/* Desktop Split-Pane Left Envelope List — ALWAYS visible at 320px on $md+, toggles only on $max-md */}
           <YStack
             data-slot="esign-doc-list"
-            display={mobileDetailOpen && activeDoc ? 'none' : 'flex'}
-            $md={{ display: 'flex', width: 340, flex: 0, shrink: 0, borderInlineEndWidth: 1 }}
-            flex={1}
-            minW={0}
+            display="flex"
+            width={320}
+            minW={320}
+            maxW={320}
+            shrink={0}
+            borderInlineEndWidth={1}
+            $max-md={{
+              display: mobileDetailOpen && activeDoc ? 'none' : 'flex',
+              width: '100%',
+              minW: 0,
+              maxW: '100%',
+              flex: 1,
+              borderInlineEndWidth: 0,
+            }}
             minH={0}
             borderColor="$edge"
             bg="$panel"
@@ -670,6 +836,11 @@ export function Esign({ requestContext }: EsignProps = {}) {
                         <Text fontSize="$1" color="$faint">
                           · {doc.recipients.length} {t('recipients')}
                         </Text>
+                        {doc.fields.length > 0 ? (
+                          <Text fontSize="$1" fontFamily="$mono" color="$faint">
+                            · {doc.fields.length} {t('fields')}
+                          </Text>
+                        ) : null}
                       </XStack>
                     </YStack>
                   </Box>
@@ -678,11 +849,11 @@ export function Esign({ requestContext }: EsignProps = {}) {
             )}
           </YStack>
 
-          {/* Document Detail Pane */}
+          {/* Document Detail & Interactive Studio Pane */}
           <YStack
             data-slot="esign-doc-detail"
-            display={mobileDetailOpen || !activeDoc ? 'flex' : 'none'}
-            $md={{ display: 'flex' }}
+            display="flex"
+            $max-md={{ display: mobileDetailOpen || !activeDoc ? 'flex' : 'none' }}
             flex={1}
             minW={0}
             minH={0}
@@ -694,19 +865,19 @@ export function Esign({ requestContext }: EsignProps = {}) {
               <StateCard
                 kind="empty"
                 title={t('Select an envelope')}
-                detail={t('Choose an envelope from the list to review recipients, status, and audit trail.')}
+                detail={t('Choose an envelope from the list to review recipients, place signature fields, and verify the audit trail.')}
                 dataSlot="esign-no-selection"
               />
             ) : (
               <>
-                <Box display="flex" $md={{ display: 'none' }}>
+                <Box display="none" $max-md={{ display: 'flex' }}>
                   <Button size="sm" variant="ghost" onClick={() => setMobileDetailOpen(false)}>
                     <ArrowLeft size={13} aria-hidden />
                     {t('All Envelopes')}
                   </Button>
                 </Box>
 
-                {/* Header + Actions */}
+                {/* Header + Primary Actions */}
                 <XStack items="flex-start" justify="space-between" gap="$3" flexWrap="wrap">
                   <YStack gap="$1.5" flex={1} minW={220}>
                     <XStack items="center" gap="$2" flexWrap="wrap">
@@ -775,127 +946,291 @@ export function Esign({ requestContext }: EsignProps = {}) {
                   </XStack>
                 </XStack>
 
-                <Separator />
-
-                {/* Recipients Section */}
-                <YStack data-slot="esign-recipients" gap="$2.5">
-                  <XStack items="center" gap="$2">
-                    <Users size={15} color="var(--foreground)" aria-hidden />
-                    <Text fontSize="$3" fontWeight="600" color="$ink">
-                      {t('Recipients')} ({activeDoc.recipients.length})
-                    </Text>
-                  </XStack>
-                  <YStack rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge" overflow="hidden">
-                    {activeDoc.recipients.map((rec, idx) => (
-                      <XStack
-                        key={rec.id}
-                        data-slot="esign-recipient-row"
-                        items="center"
-                        justify="space-between"
-                        gap="$2"
-                        flexWrap="wrap"
-                        px="$3.5"
-                        py="$2.5"
-                        borderBottomWidth={idx === activeDoc.recipients.length - 1 ? 0 : 1}
-                        borderColor="$edge"
+                {/* Detail Sub-tabs: Overview & Audit | PDF Studio | Signature Pad */}
+                <XStack data-slot="esign-detail-tabs" gap="$1.5" flexWrap="wrap">
+                  {(
+                    [
+                      { id: 'overview', label: t('Overview & Audit'), icon: History },
+                      { id: 'studio', label: `${t('PDF Studio')} (${activeDoc.fields.length})`, icon: FileText },
+                      { id: 'pad', label: t('Signature Pad'), icon: PenTool },
+                    ] as const
+                  ).map((tab) => {
+                    const active = detailTab === tab.id
+                    const Icon = tab.icon
+                    return (
+                      <Box
+                        key={tab.id}
+                        render="button"
+                        {...({ type: 'button', 'aria-pressed': active } as object)}
+                        data-slot={`esign-detail-tab-${tab.id}`}
+                        onClick={() => setDetailTab(tab.id)}
+                        px="$3"
+                        py="$1.5"
+                        rounded="$3"
+                        borderWidth={1}
+                        borderColor={active ? 'var(--border-strong)' : '$edge'}
+                        bg={active ? '$raised' : '$panel'}
+                        hoverStyle={{ bg: active ? '$raised' : '$hover' }}
+                        cursor="pointer"
+                        focusVisibleStyle={FOCUS_RING}
                       >
-                        <XStack items="center" gap="$2.5" flex={1} minW={180}>
-                          {activeDoc.signingOrder === 'SEQUENTIAL' ? (
-                            <XStack
-                              width={24}
-                              height={24}
-                              rounded="$2"
-                              bg="$sunken"
-                              items="center"
-                              justify="center"
-                              shrink={0}
-                            >
-                              <Text fontSize="$1" fontFamily="$mono" color="$ink">
-                                #{rec.signingOrder}
-                              </Text>
-                            </XStack>
-                          ) : null}
-                          <YStack minW={0} flex={1}>
-                            <Text fontSize="$2" fontWeight="600" color="$ink" numberOfLines={1}>
-                              {rec.name || rec.email}
-                            </Text>
-                            <Text fontSize="$1" fontFamily="$mono" color="$soft" numberOfLines={1}>
-                              {rec.email} · {rec.role}
-                            </Text>
-                          </YStack>
-                        </XStack>
-                        <XStack items="center" gap="$2">
-                          {rec.signedAt ? (
-                            <Text fontSize="$1" color="$faint">
-                              {formatTimestamp(rec.signedAt, locale)}
-                            </Text>
-                          ) : null}
-                          <StatusChip status={rec.status} />
-                        </XStack>
-                      </XStack>
-                    ))}
-                  </YStack>
-                </YStack>
-
-                {/* Audit Trail Section */}
-                <YStack data-slot="esign-audit-trail" gap="$2.5">
-                  <XStack items="center" gap="$2">
-                    <History size={15} color="var(--foreground)" aria-hidden />
-                    <Text fontSize="$3" fontWeight="600" color="$ink">
-                      {t('Audit Trail')} ({auditEvents.length})
-                    </Text>
-                  </XStack>
-                  {auditEvents.length === 0 ? (
-                    <YStack p="$3.5" rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge">
-                      <Text fontSize="$2" color="$soft">
-                        {t('Audit events will appear here as this envelope progresses.')}
-                      </Text>
-                    </YStack>
-                  ) : (
-                    <YStack rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge" overflow="hidden">
-                      {auditEvents.map((evt, idx) => (
-                        <XStack
-                          key={evt.id}
-                          data-slot="esign-audit-row"
-                          items="flex-start"
-                          justify="space-between"
-                          gap="$3"
-                          flexWrap="wrap"
-                          px="$3.5"
-                          py="$2.5"
-                          borderBottomWidth={idx === auditEvents.length - 1 ? 0 : 1}
-                          borderColor="$edge"
-                        >
-                          <YStack gap="$0.5" flex={1} minW={180}>
-                            <XStack items="center" gap="$2" flexWrap="wrap">
-                              <Text fontSize="$2" fontFamily="$mono" fontWeight="600" color="$ink">
-                                {evt.type}
-                              </Text>
-                              {evt.actor || evt.actorEmail ? (
-                                <Text fontSize="$1" color="$soft">
-                                  {evt.actor ?? evt.actorEmail}
-                                </Text>
-                              ) : null}
-                            </XStack>
-                            {evt.summary ? (
-                              <Text fontSize="$2" color="$soft">
-                                {evt.summary}
-                              </Text>
-                            ) : null}
-                            {evt.ipAddress ? (
-                              <Text fontSize="$1" fontFamily="$mono" color="$faint">
-                                IP {evt.ipAddress}
-                              </Text>
-                            ) : null}
-                          </YStack>
-                          <Text fontSize="$1" fontFamily="$mono" color="$faint" shrink={0}>
-                            {formatTimestamp(evt.createdAt, locale)}
+                        <XStack items="center" gap="$1.5">
+                          <Icon size={13} color="var(--foreground)" aria-hidden />
+                          <Text fontSize="$2" fontWeight={active ? '600' : '400'} color="$ink">
+                            {tab.label}
                           </Text>
                         </XStack>
-                      ))}
+                      </Box>
+                    )
+                  })}
+                </XStack>
+
+                <Separator />
+
+                {detailTab === 'studio' ? (
+                  <FieldPlacementStudio
+                    document={activeDoc}
+                    localPdfUrl={activeLocalPdf?.previewUrl}
+                    localPdfName={activeLocalPdf?.fileName}
+                    onUploadPdf={(uploaded) => {
+                      setLocalPdfMap((prev) => ({ ...prev, [activeDoc.id]: uploaded }))
+                      setSelectedDetail((prev) =>
+                        prev ? { ...prev, fileName: uploaded.fileName, pageCount: uploaded.pageCount } : prev,
+                      )
+                      setBanner(t('Loaded "{name}" ({pages} pages) into PDF Studio.', {
+                        name: uploaded.fileName,
+                        pages: String(uploaded.pageCount),
+                      }))
+                    }}
+                    onPlaceField={handlePlaceField}
+                    busy={busyAction !== null}
+                  />
+                ) : null}
+
+                {detailTab === 'pad' ? (
+                  <YStack gap="$3">
+                    <SignaturePad
+                      initialName={activeDoc.recipients[0]?.name ?? ''}
+                      onApply={(sig) => {
+                        setAdoptedSignature(sig)
+                        setBanner(t('Signature adopted and ready for execution.'))
+                      }}
+                    />
+                    {adoptedSignature ? (
+                      <XStack
+                        data-slot="esign-adopted-preview"
+                        p="$3"
+                        rounded="$3"
+                        bg="$sunken"
+                        borderWidth={1}
+                        borderColor="$edge"
+                        items="center"
+                        justify="space-between"
+                      >
+                        <Text fontSize="$2" color="$ink">
+                          {t('Adopted signature ready')}
+                        </Text>
+                        <Text fontSize="$1" fontFamily="$mono" color="$soft">
+                          {adoptedSignature.startsWith('data:image/png') ? 'PNG data URL' : adoptedSignature}
+                        </Text>
+                      </XStack>
+                    ) : null}
+                  </YStack>
+                ) : null}
+
+                {detailTab === 'overview' ? (
+                  <>
+                    {/* Recipients Section */}
+                    <YStack data-slot="esign-recipients" gap="$2.5">
+                      <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
+                        <XStack items="center" gap="$2">
+                          <Users size={15} color="var(--foreground)" aria-hidden />
+                          <Text fontSize="$3" fontWeight="600" color="$ink">
+                            {t('Recipients')} ({activeDoc.recipients.length})
+                          </Text>
+                        </XStack>
+                        {activeDoc.status === 'DRAFT' ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-slot="esign-inline-add-recipient-btn"
+                            onClick={() => setAddingRecipient((v) => !v)}
+                          >
+                            <UserPlus size={12} aria-hidden />
+                            {t('Add Recipient')}
+                          </Button>
+                        ) : null}
+                      </XStack>
+
+                      {addingRecipient ? (
+                        <XStack
+                          data-slot="esign-inline-recipient-form"
+                          p="$3"
+                          rounded="$3"
+                          bg="$sunken"
+                          borderWidth={1}
+                          borderColor="$edge"
+                          gap="$2"
+                          flexWrap="wrap"
+                        >
+                          <Input
+                            aria-label={t('New recipient name')}
+                            placeholder={t('Full name')}
+                            value={extraRecName}
+                            onChangeText={setExtraRecName}
+                            flex={1}
+                            minW={140}
+                            fontSize="$2"
+                          />
+                          <Input
+                            aria-label={t('New recipient email')}
+                            placeholder="signer@company.com"
+                            value={extraRecEmail}
+                            onChangeText={setExtraRecEmail}
+                            flex={1}
+                            minW={180}
+                            fontSize="$2"
+                          />
+                          <Button
+                            size="sm"
+                            data-slot="esign-inline-recipient-submit"
+                            disabled={!extraRecEmail.trim() || busyAction !== null}
+                            onClick={() => void handleAddExtraRecipient()}
+                          >
+                            {t('Add')}
+                          </Button>
+                        </XStack>
+                      ) : null}
+
+                      <YStack rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge" overflow="hidden">
+                        {activeDoc.recipients.map((rec, idx) => (
+                          <XStack
+                            key={rec.id}
+                            data-slot="esign-recipient-row"
+                            items="center"
+                            justify="space-between"
+                            gap="$2"
+                            flexWrap="wrap"
+                            px="$3.5"
+                            py="$2.5"
+                            borderBottomWidth={idx === activeDoc.recipients.length - 1 ? 0 : 1}
+                            borderColor="$edge"
+                          >
+                            <XStack items="center" gap="$2.5" flex={1} minW={180}>
+                              {activeDoc.signingOrder === 'SEQUENTIAL' ? (
+                                <XStack
+                                  width={24}
+                                  height={24}
+                                  rounded="$2"
+                                  bg="$sunken"
+                                  items="center"
+                                  justify="center"
+                                  shrink={0}
+                                >
+                                  <Text fontSize="$1" fontFamily="$mono" color="$ink">
+                                    #{rec.signingOrder}
+                                  </Text>
+                                </XStack>
+                              ) : null}
+                              <YStack minW={0} flex={1}>
+                                <Text fontSize="$2" fontWeight="600" color="$ink" numberOfLines={1}>
+                                  {rec.name || rec.email}
+                                </Text>
+                                <Text fontSize="$1" fontFamily="$mono" color="$soft" numberOfLines={1}>
+                                  {rec.email} · {rec.role}
+                                </Text>
+                              </YStack>
+                            </XStack>
+                            <XStack items="center" gap="$2" flexWrap="wrap">
+                              {rec.signedAt ? (
+                                <Text fontSize="$1" color="$faint">
+                                  {formatTimestamp(rec.signedAt, locale)}
+                                </Text>
+                              ) : null}
+                              {rec.signingToken && rec.status !== 'SIGNED' && activeDoc.status === 'PENDING' ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  data-slot={`esign-sign-now-${rec.id}`}
+                                  onClick={() =>
+                                    setActivePublicSign({
+                                      org: activeDoc.orgSlug || 'hanzo',
+                                      token: rec.signingToken!,
+                                    })
+                                  }
+                                >
+                                  <PenTool size={12} aria-hidden />
+                                  {t('Sign Now')}
+                                </Button>
+                              ) : null}
+                              <StatusChip status={rec.status} />
+                            </XStack>
+                          </XStack>
+                        ))}
+                      </YStack>
                     </YStack>
-                  )}
-                </YStack>
+
+                    {/* Audit Trail Section */}
+                    <YStack data-slot="esign-audit-trail" gap="$2.5">
+                      <XStack items="center" gap="$2">
+                        <History size={15} color="var(--foreground)" aria-hidden />
+                        <Text fontSize="$3" fontWeight="600" color="$ink">
+                          {t('Audit Trail')} ({auditEvents.length})
+                        </Text>
+                      </XStack>
+                      {auditEvents.length === 0 ? (
+                        <YStack p="$3.5" rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge">
+                          <Text fontSize="$2" color="$soft">
+                            {t('Audit events will appear here as this envelope progresses.')}
+                          </Text>
+                        </YStack>
+                      ) : (
+                        <YStack rounded="$4" bg="$panel" borderWidth={1} borderColor="$edge" overflow="hidden">
+                          {auditEvents.map((evt, idx) => (
+                            <XStack
+                              key={evt.id}
+                              data-slot="esign-audit-row"
+                              items="flex-start"
+                              justify="space-between"
+                              gap="$3"
+                              flexWrap="wrap"
+                              px="$3.5"
+                              py="$2.5"
+                              borderBottomWidth={idx === auditEvents.length - 1 ? 0 : 1}
+                              borderColor="$edge"
+                            >
+                              <YStack gap="$0.5" flex={1} minW={180}>
+                                <XStack items="center" gap="$2" flexWrap="wrap">
+                                  <Text fontSize="$2" fontFamily="$mono" fontWeight="600" color="$ink">
+                                    {evt.action || evt.type}
+                                  </Text>
+                                  {evt.actor || evt.actorEmail ? (
+                                    <Text fontSize="$1" color="$soft">
+                                      {evt.actor ?? evt.actorEmail}
+                                    </Text>
+                                  ) : null}
+                                </XStack>
+                                {evt.summary ? (
+                                  <Text fontSize="$2" color="$soft">
+                                    {evt.summary}
+                                  </Text>
+                                ) : null}
+                                {evt.ipAddress ? (
+                                  <Text fontSize="$1" fontFamily="$mono" color="$faint">
+                                    IP {evt.ipAddress}
+                                  </Text>
+                                ) : null}
+                              </YStack>
+                              <Text fontSize="$1" fontFamily="$mono" color="$faint" shrink={0}>
+                                {formatTimestamp(evt.createdAt, locale)}
+                              </Text>
+                            </XStack>
+                          ))}
+                        </YStack>
+                      )}
+                    </YStack>
+                  </>
+                ) : null}
               </>
             )}
           </YStack>

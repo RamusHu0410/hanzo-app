@@ -987,7 +987,7 @@ function Window({ bar, betas, topRightInset }: Hosted) {
                   <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
                     <YStack flex={1} minH={0} height="100%">
                       <Suspense fallback={null}>
-                        <DataroomPane onNavigate={move} />
+                        <DataroomPane initialDataroomId={at.mode === 'dataroom' && at.at ? at.at : undefined} onNavigate={move} />
                       </Suspense>
                     </YStack>
                   </YStack>
@@ -995,7 +995,7 @@ function Window({ bar, betas, topRightInset }: Hosted) {
                   <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
                     <YStack flex={1} minH={0} height="100%">
                       <Suspense fallback={null}>
-                        <EsignPane onNavigate={move} />
+                        <EsignPane routeAt={at.mode === 'esign' ? at.at : ''} onNavigate={move} />
                       </Suspense>
                     </YStack>
                   </YStack>

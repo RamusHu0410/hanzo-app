@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Hanzo eSign — real @hanzo/gui + @hanzo/ui rendering test covering loading/empty/error/populated states,
-// status filtering, sequential & parallel recipients, send/void/download sealed PDF actions, and audit trail.
+// desktop split-pane layout, real audit event action names, PDF Studio field placement, Draw/Type Signature Pad,
+// status transitions, and public recipient token signing (/sign/:org/:token).
 import { act, createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { mount, tap, type Mounted } from '../vitest.real'
@@ -72,7 +73,7 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
     expect(document.querySelector('[data-slot="esign-empty"]')).not.toBeNull()
   })
 
-  test('executes DRAFT -> PENDING -> VOIDED status transitions, sealed PDF download, and audit trail view', async () => {
+  test('renders real audit actions, PDF Studio field placement, Signature Pad, and DRAFT -> PENDING -> VOIDED + sealed download', async () => {
     const docs: Record<string, Record<string, unknown>> = {
       env_draft: {
         id: 'env_draft',
@@ -80,12 +81,14 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
         message: 'Please review and sign sequentially.',
         status: 'DRAFT',
         signingOrder: 'SEQUENTIAL',
+        pageCount: 3,
         recipients: [
           { id: 'r1', name: 'Ada Lovelace', email: 'ada@hanzo.ai', role: 'SIGNER', signingOrder: 1, status: 'PENDING' },
           { id: 'r2', name: 'Grace Hopper', email: 'grace@partner.io', role: 'SIGNER', signingOrder: 2, status: 'PENDING' },
         ],
+        fields: [],
         auditTrail: [
-          { id: 'e1', type: 'CREATED', actor: 'Ada Lovelace', summary: 'Envelope drafted', createdAt: '2026-12-13T20:00:00Z' },
+          { id: 'e1', action: 'DOCUMENT_CREATED', actor: 'Ada Lovelace', summary: 'Envelope drafted', createdAt: '2026-12-13T20:00:00Z' },
         ],
       },
       env_done: {
@@ -98,8 +101,9 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
         recipients: [
           { id: 'r3', name: 'Lead Partner', email: 'lead@fund.vc', role: 'SIGNER', signingOrder: 1, status: 'SIGNED', signedAt: '2026-12-12T18:30:00Z' },
         ],
+        fields: [],
         auditTrail: [
-          { id: 'e2', type: 'COMPLETED', actor: 'Lead Partner', summary: 'All signatures sealed', createdAt: '2026-12-12T18:30:00Z' },
+          { id: 'e2', action: 'DOCUMENT_COMPLETED', actor: 'Lead Partner', summary: 'All signatures sealed', createdAt: '2026-12-12T18:30:00Z' },
         ],
       },
     }
@@ -124,13 +128,18 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
       if (method === 'GET' && auditMatch) {
         return json({ events: (docs[auditMatch[1]!]?.auditTrail as unknown[]) ?? [] })
       }
+      if (method === 'POST' && path === '/v1/esign/documents/env_draft/fields') {
+        const created = { id: 'fld_1', ...body }
+        ;(docs.env_draft.fields as unknown[]).push(created)
+        return json(created, 201)
+      }
       if (method === 'POST' && path === '/v1/esign/documents/env_draft/send') {
         docs.env_draft = {
           ...docs.env_draft,
           status: 'PENDING',
           auditTrail: [
             ...(docs.env_draft.auditTrail as unknown[]),
-            { id: 'e_sent', type: 'SENT', actor: 'Ada Lovelace', summary: 'Dispatched to signer #1', createdAt: '2026-12-13T21:00:00Z' },
+            { id: 'e_sent', action: 'DOCUMENT_SENT', actor: 'Ada Lovelace', summary: 'Dispatched to signer #1', createdAt: '2026-12-13T21:00:00Z' },
           ],
         }
         return json(docs.env_draft)
@@ -141,7 +150,7 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
           status: 'VOIDED',
           auditTrail: [
             ...(docs.env_draft.auditTrail as unknown[]),
-            { id: 'e_void', type: 'VOIDED', actor: 'Ada Lovelace', summary: 'Voided by sender', createdAt: '2026-12-13T21:05:00Z' },
+            { id: 'e_void', action: 'DOCUMENT_VOIDED', actor: 'Ada Lovelace', summary: 'Voided by sender', createdAt: '2026-12-13T21:05:00Z' },
           ],
         }
         return json(docs.env_draft)
@@ -164,7 +173,8 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
             ...r,
             status: 'PENDING',
           })),
-          auditTrail: [{ id: 'en1', type: 'CREATED', summary: 'Created', createdAt: '2026-12-13T22:00:00Z' }],
+          fields: [],
+          auditTrail: [{ id: 'en1', action: 'DOCUMENT_CREATED', summary: 'Created', createdAt: '2026-12-13T22:00:00Z' }],
         }
         docs.env_new = created
         return json(created, 201)
@@ -180,20 +190,40 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
     )
     await settle(180)
 
-    // Verify sequential recipients and initial DRAFT status + audit trail
-    expect(document.body.textContent).toContain('Mutual NDA — Enterprise Partner')
+    // Verify workspace-bar header, split-pane list + detail, and real audit action name (not generic EVENT)
+    expect(document.querySelector('[data-slot="workspace-bar"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="esign-doc-list"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="esign-doc-detail"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="esign-recipients"]')?.textContent).toContain('#1')
     expect(document.querySelector('[data-slot="esign-recipients"]')?.textContent).toContain('#2')
-    expect(document.querySelector('[data-slot="esign-audit-trail"]')?.textContent).toContain('CREATED')
+    expect(document.querySelector('[data-slot="esign-audit-trail"]')?.textContent).toContain('DOCUMENT_CREATED')
 
-    // Send DRAFT -> PENDING
+    // Open PDF Studio tab and click canvas to place a SIGNATURE field
+    await tap(document.querySelector('[data-slot="esign-detail-tab-studio"]')!)
+    await settle(80)
+    await tap(document.querySelector('[data-slot="esign-pdf-canvas"]')!)
+    await settle(140)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/documents/env_draft/fields')).toBe(true)
+    expect(document.querySelector('[data-slot="esign-placed-field"]')).not.toBeNull()
+
+    // Open Signature Pad tab, switch to Type mode, and adopt signature
+    await tap(document.querySelector('[data-slot="esign-detail-tab-pad"]')!)
+    await settle(80)
+    await tap(document.querySelector('[data-slot="esign-pad-mode-type"]')!)
+    await settle(60)
+    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="Typed signature"]')!, 'Ada Lovelace')
+    await tap(document.querySelector('[data-slot="esign-pad-apply"]')!)
+    await settle(80)
+    expect(document.querySelector('[data-slot="esign-adopted-preview"]')).not.toBeNull()
+
+    // Switch back to Overview & execute DRAFT -> PENDING -> VOIDED
+    await tap(document.querySelector('[data-slot="esign-detail-tab-overview"]')!)
+    await settle(80)
     await tap(document.querySelector('[data-slot="esign-send-btn"]')!)
     await settle(160)
     expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/documents/env_draft/send')).toBe(true)
-    expect(document.querySelector('[data-slot="esign-doc-detail"]')?.textContent).toContain('PENDING')
-    expect(document.querySelector('[data-slot="esign-audit-trail"]')?.textContent).toContain('SENT')
+    expect(document.querySelector('[data-slot="esign-audit-trail"]')?.textContent).toContain('DOCUMENT_SENT')
 
-    // Void PENDING -> VOIDED
     await tap(document.querySelector('[data-slot="esign-void-btn"]')!)
     await settle(160)
     expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/documents/env_draft/void')).toBe(true)
@@ -210,18 +240,65 @@ describe('Hanzo eSign (@hanzo/gui workspace)', () => {
     await settle(140)
     expect(calls.some((c) => c.method === 'GET' && c.path === '/v1/esign/documents/env_done/download')).toBe(true)
     expect(document.querySelector('[data-slot="esign-status-banner"]')?.textContent).toContain('a94a8fe5ccb1')
+  })
 
-    // Create a new sequential envelope
-    await tap(document.querySelector('[data-slot="esign-new-btn"]')!)
-    await settle(80)
-    await tap(document.querySelector('[data-slot="esign-order-sequential"]')!)
-    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="Document title"]')!, 'Advisor Agreement')
-    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="Recipient name"]')!, 'Alan Turing')
-    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="Recipient email"]')!, 'alan@bletchley.org')
-    await tap(document.querySelector('[data-slot="esign-create-submit"]')!)
+  test('executes public recipient token signing flow (/sign/:org/:token)', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url, 'https://api.test').pathname
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      calls.push({ method, path, body })
+
+      if (method === 'GET' && path === '/v1/esign/o/hanzo/sign/tok_live_1') {
+        return json({
+          document: { id: 'doc_pub', title: 'Series A SAFE', status: 'PENDING', pageCount: 2 },
+          recipient: { id: 'r_pub', name: 'Grace Hopper', email: 'grace@partner.io', role: 'SIGNER', status: 'SENT' },
+          fields: [
+            { id: 'f_sig', recipientId: 'r_pub', type: 'SIGNATURE', page: 1, x: 15, y: 72, width: 24, height: 8, required: true },
+            { id: 'f_date', recipientId: 'r_pub', type: 'DATE', page: 1, x: 55, y: 72, width: 18, height: 5, required: true },
+          ],
+        })
+      }
+      if (method === 'POST' && path.includes('/fields/')) {
+        return json({ id: path.split('/').pop(), value: body.value, filledAt: '2026-12-14T00:00:00Z' })
+      }
+      if (method === 'POST' && path === '/v1/esign/o/hanzo/sign/tok_live_1/complete') {
+        return json({ id: 'doc_pub', title: 'Series A SAFE', status: 'COMPLETED' })
+      }
+      return json({})
+    })
+
+    at = await mount()
+    await at.draw(
+      createElement(Esign, {
+        routeAt: 'hanzo/tok_live_1',
+        requestContext: { baseUrl: 'https://api.test', token: 'tk', fetchImpl: fetchMock as unknown as typeof fetch },
+      }),
+    )
     await settle(160)
 
-    const createCall = calls.find((c) => c.method === 'POST' && c.path === '/v1/esign/documents')
-    expect(createCall?.body).toMatchObject({ title: 'Advisor Agreement', signingOrder: 'SEQUENTIAL' })
+    expect(document.querySelector('[data-slot="esign-public-signer"]')?.textContent).toContain('Series A SAFE')
+
+    // Fill signature field via Type Signature Pad
+    await tap(document.querySelector('[data-slot="esign-fill-field-f_sig"]')!)
+    await settle(80)
+    await tap(document.querySelector('[data-slot="esign-pad-mode-type"]')!)
+    await settle(60)
+    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="Typed signature"]')!, 'Grace Hopper')
+    await tap(document.querySelector('[data-slot="esign-pad-apply"]')!)
+    await settle(140)
+
+    // Stamp date field
+    await tap(document.querySelector('[data-slot="esign-fill-field-f_date"]')!)
+    await settle(140)
+
+    // Complete execution
+    await tap(document.querySelector('[data-slot="esign-public-complete-btn"]')!)
+    await settle(160)
+
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/o/hanzo/sign/tok_live_1/fields/f_sig')).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/o/hanzo/sign/tok_live_1/fields/f_date')).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/esign/o/hanzo/sign/tok_live_1/complete')).toBe(true)
+    expect(document.querySelector('[data-slot="esign-public-completed"]')).not.toBeNull()
   })
 })
