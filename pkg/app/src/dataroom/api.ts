@@ -79,6 +79,9 @@ export interface DataroomDocument {
   driveSynced?: boolean
   driveUrl?: string
   downloadUrl?: string
+  previewUrl?: string
+  pdfBase64?: string
+  allowDownload?: boolean
   updatedAt?: string
   createdAt?: string
 }
@@ -297,7 +300,17 @@ function normalizeDocument(raw: unknown): DataroomDocument {
     driveFileId,
     driveSynced: Boolean(r.driveSynced ?? r.drive_synced ?? driveFileId),
     driveUrl: typeof (r.driveUrl ?? r.drive_url) === 'string' ? String(r.driveUrl ?? r.drive_url) : undefined,
-    downloadUrl: typeof (r.downloadUrl ?? r.download_url) === 'string' ? String(r.downloadUrl ?? r.download_url) : undefined,
+    downloadUrl: typeof (r.downloadUrl ?? r.download_url ?? r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url) === 'string'
+      ? String(r.downloadUrl ?? r.download_url ?? r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url)
+      : undefined,
+    previewUrl: typeof (r.previewUrl ?? r.preview_url ?? r.pdfUrl ?? r.pdf_url ?? r.fileUrl ?? r.file_url ?? r.downloadUrl ?? r.download_url) === 'string'
+      ? String(r.previewUrl ?? r.preview_url ?? r.pdfUrl ?? r.pdf_url ?? r.fileUrl ?? r.file_url ?? r.downloadUrl ?? r.download_url)
+      : undefined,
+    pdfBase64: typeof (r.pdfBase64 ?? r.pdf_base64) === 'string' ? String(r.pdfBase64 ?? r.pdf_base64) : undefined,
+    allowDownload:
+      typeof (r.allowDownload ?? r.allow_download) === 'boolean'
+        ? Boolean(r.allowDownload ?? r.allow_download)
+        : undefined,
     updatedAt: typeof (r.updatedAt ?? r.updated_at) === 'string' ? String(r.updatedAt ?? r.updated_at) : undefined,
     createdAt: typeof (r.createdAt ?? r.created_at) === 'string' ? String(r.createdAt ?? r.created_at) : undefined,
   }

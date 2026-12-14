@@ -91,7 +91,15 @@ const FOCUS_RING = { outlineWidth: 2, outlineStyle: 'solid', outlineColor: 'var(
 
 type CapTableTab = 'stakeholders' | 'classes' | 'certificates' | 'convertibles' | 'rounds' | 'modeling'
 
-const STAKEHOLDER_TYPES: readonly StakeholderType[] = ['FOUNDER', 'INVESTOR', 'EMPLOYEE', 'ADVISOR', 'ENTITY']
+const STAKEHOLDER_TYPES: readonly StakeholderType[] = [
+  'FOUNDER',
+  'INVESTOR',
+  'EMPLOYEE',
+  'ADVISOR',
+  'OFFICER',
+  'BOARD_MEMBER',
+  'ENTITY',
+]
 const SHARE_CLASS_TYPES: readonly ShareClassType[] = ['COMMON', 'PREFERRED', 'OPTION_POOL']
 const WATERFALL_PRESETS = [10_000_000, 25_000_000, 50_000_000, 100_000_000, 250_000_000] as const
 
@@ -324,6 +332,7 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
       if (!snap) return sh
       return {
         ...sh,
+        type: sh.type === 'INVESTOR' && snap.type ? snap.type : sh.type,
         shares: sh.shares || snap.shares,
         options: sh.options || snap.options,
         fullyDilutedShares: sh.fullyDilutedShares || snap.fullyDilutedShares,
@@ -333,7 +342,7 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
     })
   }, [stakeholders, summary?.byStakeholder])
 
-  // Reconcile headline financial metrics so Latest Valuation & Total Raised never erroneously display $0.00.
+  // Reconcile headline financial metrics so Latest Valuation, Total Raised, Pool Avail, and Class Breakdown never erroneously display 0 / $0.00.
   const derivedMetrics = useMemo(() => {
     const roundsTotalCents = rounds.reduce((acc, r) => acc + r.amountRaisedCents, 0)
     const convTotalCents = convertibles.reduce((acc, c) => acc + c.principalCents, 0)
@@ -360,42 +369,104 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
         ? summary!.totalAuthorizedShares
         : shareClasses.reduce((acc, c) => acc + c.authorizedShares, 0)
 
+    const plansPoolAvailable = optionPlans.reduce(
+      (acc, p) => acc + Math.max(0, p.availableShares > 0 ? p.availableShares : p.authorizedShares - p.grantedShares),
+      0,
+    )
+    const poolShareClasses = shareClasses.filter(
+      (c) => c.type === 'OPTION_POOL' || /option\s*pool|incentive\s*(plan|pool)|esop/i.test(c.name),
+    )
+    const classPoolAuthorized = poolShareClasses.reduce((acc, c) => acc + c.authorizedShares, 0)
+    const classPoolIssued = poolShareClasses.reduce((acc, c) => acc + c.issuedShares, 0)
+    const classPoolAvailable = Math.max(
+      0,
+      classPoolAuthorized - (classPoolIssued > 0 ? classPoolIssued : (summary?.grantedOptions ?? 0)),
+    )
+
     const optionPoolAvailable =
       (summary?.optionPoolAvailable ?? 0) > 0
         ? summary!.optionPoolAvailable
-        : optionPlans.reduce((acc, p) => acc + p.availableShares, 0)
+        : plansPoolAvailable > 0
+          ? plansPoolAvailable
+          : classPoolAvailable
 
     const pricePerShareCents =
       (summary?.pricePerShareCents ?? 0) > 0
         ? summary!.pricePerShareCents
         : latestRound?.pricePerShareCents ?? 0
 
-    const ownershipByClass =
+    // Map issued shares from shareClasses and active certificates so summary class bars never show 0 0.00%
+    const shareClassById = new Map(shareClasses.map((sc) => [sc.id, sc]))
+    const shareClassByName = new Map(shareClasses.map((sc) => [sc.name.toLowerCase(), sc]))
+    const certSharesByClassId = new Map<string, number>()
+    const certSharesByClassName = new Map<string, number>()
+    for (const cert of certificates) {
+      if (cert.status === 'CANCELLED') continue
+      if (cert.shareClassId) {
+        certSharesByClassId.set(cert.shareClassId, (certSharesByClassId.get(cert.shareClassId) ?? 0) + cert.shares)
+      }
+      if (cert.shareClassName) {
+        const key = cert.shareClassName.toLowerCase()
+        certSharesByClassName.set(key, (certSharesByClassName.get(key) ?? 0) + cert.shares)
+      }
+    }
+
+    const baseClasses =
       summary && summary.ownershipByClass.length > 0
-        ? summary.ownershipByClass
+        ? summary.ownershipByClass.map((cls) => {
+            const matchedClass =
+              shareClassById.get(cls.shareClassId) ?? shareClassByName.get(cls.name.toLowerCase())
+            const certShares =
+              certSharesByClassId.get(cls.shareClassId) ??
+              certSharesByClassName.get(cls.name.toLowerCase()) ??
+              0
+            const shares = cls.shares > 0 ? cls.shares : (matchedClass?.issuedShares || certShares)
+            return {
+              ...cls,
+              shares,
+              authorizedShares: cls.authorizedShares ?? matchedClass?.authorizedShares,
+            }
+          })
         : shareClasses.map((sc) => {
-            const totalIssued = shareClasses.reduce((s, c) => s + c.issuedShares, 0)
+            const certShares =
+              certSharesByClassId.get(sc.id) ?? certSharesByClassName.get(sc.name.toLowerCase()) ?? 0
             return {
               shareClassId: sc.id,
               name: sc.name,
               type: sc.type,
-              shares: sc.issuedShares,
-              ownershipPct: totalIssued > 0 ? (sc.issuedShares / totalIssued) * 100 : 0,
+              shares: sc.issuedShares > 0 ? sc.issuedShares : certShares,
+              authorizedShares: sc.authorizedShares,
+              ownershipPct: 0,
             }
           })
+
+    const sumClassShares = baseClasses.reduce((acc, c) => acc + c.shares, 0)
+    const fullyDilutedShares =
+      (summary?.fullyDilutedShares ?? 0) > 0 ? summary!.fullyDilutedShares : sumClassShares
+    const pctDenom = fullyDilutedShares > 0 ? fullyDilutedShares : sumClassShares
+
+    const ownershipByClass = baseClasses.map((cls) => ({
+      ...cls,
+      ownershipPct:
+        cls.ownershipPct > 0 || cls.shares === 0
+          ? cls.ownershipPct
+          : pctDenom > 0
+            ? (cls.shares / pctDenom) * 100
+            : 0,
+    }))
 
     return {
       companyName: company?.name || summary?.companyName,
       totalAuthorizedShares,
       totalIssuedShares: summary?.totalIssuedShares ?? 0,
-      fullyDilutedShares: summary?.fullyDilutedShares ?? 0,
+      fullyDilutedShares,
       optionPoolAvailable,
       totalRaisedCents,
       latestValuationCents,
       pricePerShareCents,
       ownershipByClass,
     }
-  }, [company?.name, convertibles, optionPlans, rounds, shareClasses, summary])
+  }, [certificates, company?.name, convertibles, optionPlans, rounds, shareClasses, summary])
 
   // Vesting calculation
   const vestingResult = useMemo(
@@ -1054,14 +1125,19 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
                   </Text>
                   <YStack gap="$2">
                     {derivedMetrics.ownershipByClass.map((cls) => (
-                      <YStack key={cls.shareClassId || cls.name} gap="$1">
+                      <YStack
+                        key={cls.shareClassId || cls.name}
+                        data-slot="captable-ownership-row"
+                        data-class-id={cls.shareClassId}
+                        gap="$1"
+                      >
                         <XStack items="center" justify="space-between" gap="$2">
                           <Text fontSize="$2" color="$ink">
                             {cls.name}
                           </Text>
-                          <XStack items="center" gap="$2">
+                          <XStack items="center" gap="$1.5">
                             <Text fontSize="$1" fontFamily="$mono" color="$soft">
-                              {formatShares(cls.shares)}
+                              {formatShares(cls.shares)} ·
                             </Text>
                             <Text fontSize="$2" fontFamily="$mono" fontWeight="600" color="$ink">
                               {formatPct(cls.ownershipPct)}
@@ -1219,6 +1295,7 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
                     <XStack
                       key={sh.id}
                       data-slot="captable-stakeholder-row"
+                      data-stakeholder-id={sh.id}
                       items="center"
                       justify="space-between"
                       gap="$3"
@@ -1233,7 +1310,7 @@ export function CapTable({ requestContext }: CapTableProps = {}) {
                           <Text fontSize="$2" fontWeight="600" color="$ink">
                             {sh.name}
                           </Text>
-                          <XStack px="$1.5" py="$0.5" rounded="$2" bg="$sunken">
+                          <XStack data-slot="captable-stakeholder-role" px="$1.5" py="$0.5" rounded="$2" bg="$sunken">
                             <Text fontSize="$1" fontFamily="$mono" color="$soft">
                               {sh.type}
                             </Text>

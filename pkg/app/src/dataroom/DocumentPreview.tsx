@@ -103,18 +103,58 @@ export function DocumentPreview({
     [openedAtIso, viewerEmail],
   )
 
+  const [blobPdfUrl, setBlobPdfUrl] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    const directUrl = doc.previewUrl || doc.downloadUrl
+    if (directUrl || !doc.pdfBase64) {
+      setBlobPdfUrl(undefined)
+      return
+    }
+    const cleaned = doc.pdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim()
+    if (!cleaned) {
+      setBlobPdfUrl(undefined)
+      return
+    }
+    if (
+      typeof atob === 'function' &&
+      typeof Blob !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      try {
+        const bin = atob(cleaned)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+        setBlobPdfUrl(url)
+        return () => {
+          URL.revokeObjectURL?.(url)
+        }
+      } catch {
+        // Fall through to data URI
+      }
+    }
+    setBlobPdfUrl(`data:application/pdf;base64,${cleaned}`)
+    return undefined
+  }, [doc.downloadUrl, doc.pdfBase64, doc.previewUrl])
+
   const pagePdfUrl = useMemo(() => {
-    if (!doc.downloadUrl) return undefined
-    const sep = doc.downloadUrl.includes('#') ? '&' : '#'
+    const baseUrl = doc.previewUrl || doc.downloadUrl || blobPdfUrl
+    if (!baseUrl) return undefined
+    if (baseUrl.startsWith('data:')) return baseUrl
+    const sep = baseUrl.includes('#') ? '&' : '#'
     const suffix = allowDownload ? `page=${page}` : `page=${page}&toolbar=0&navpanes=0`
-    return `${doc.downloadUrl}${sep}${suffix}`
-  }, [allowDownload, doc.downloadUrl, page])
+    return `${baseUrl}${sep}${suffix}`
+  }, [allowDownload, blobPdfUrl, doc.downloadUrl, doc.previewUrl, page])
 
   return (
     <YStack
       data-slot="dataroom-doc-preview"
       data-doc-id={doc.id}
       data-watermarked={enableWatermark ? 'true' : 'false'}
+      data-allow-download={allowDownload ? 'true' : 'false'}
+      data-has-pdf={pagePdfUrl ? 'true' : 'false'}
       p="$4"
       rounded="$4"
       bg="$panel"
@@ -169,7 +209,9 @@ export function DocumentPreview({
               variant="outline"
               data-slot="dataroom-preview-download-btn"
               disabled={!doc.downloadUrl}
-              onClick={() => onDownload?.(doc)}
+              onClick={() => {
+                if (allowDownload) onDownload?.(doc)
+              }}
             >
               <Download size={13} aria-hidden />
               {t('Download')}
@@ -255,10 +297,14 @@ export function DocumentPreview({
         overflow="hidden"
         p="$5"
         gap="$3"
+        {...(!allowDownload
+          ? ({ onContextMenu: (e: React.MouseEvent) => e.preventDefault() } as object)
+          : {})}
       >
         {pagePdfUrl ? (
           <Box
             render="object"
+            data-slot="dataroom-preview-pdf-embed"
             {...({ data: pagePdfUrl, type: 'application/pdf', 'aria-label': doc.name } as object)}
             position="absolute"
             t={0}
@@ -268,26 +314,25 @@ export function DocumentPreview({
             width="100%"
             height="100%"
           />
-        ) : null}
-
-        {/* Crisp document sheet backdrop when rendered without embedded PDF plugin */}
-        <YStack gap="$2.5" maxW={620}>
-          <Text fontSize="$4" fontWeight="600" color="$ink">
-            {doc.name}
-          </Text>
-          <Text fontSize="$2" color="$soft">
-            {t('Secure Data Room Viewer · Page {page} of {total}', {
-              page: String(page),
-              total: String(totalPages),
-            })}
-          </Text>
-          <Separator />
-          <Text fontSize="$2" color="$soft">
-            {allowDownload
-              ? t('Protected viewer active. Document downloads are permitted for this session.')
-              : t('View-only protection active. Copying and direct file downloads are disabled by room policy.')}
-          </Text>
-        </YStack>
+        ) : (
+          <YStack gap="$2.5" maxW={620}>
+            <Text fontSize="$4" fontWeight="600" color="$ink">
+              {doc.name}
+            </Text>
+            <Text fontSize="$2" color="$soft">
+              {t('Secure Data Room Viewer · Page {page} of {total}', {
+                page: String(page),
+                total: String(totalPages),
+              })}
+            </Text>
+            <Separator />
+            <Text fontSize="$2" color="$soft">
+              {allowDownload
+                ? t('Protected viewer active. Document downloads are permitted for this session.')
+                : t('View-only protection active. Copying and direct file downloads are disabled by room policy.')}
+            </Text>
+          </YStack>
+        )}
 
         {/* Dynamic Diagonal Per-Viewer Watermark Overlay */}
         {enableWatermark ? (

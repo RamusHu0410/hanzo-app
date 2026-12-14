@@ -101,6 +101,8 @@ export interface EsignDocument {
   orgSlug?: string
   fileName?: string
   fileUrl?: string
+  pdfUrl?: string
+  pdfBase64?: string
   pageCount: number
   recipients: EsignRecipient[]
   fields: EsignField[]
@@ -268,11 +270,17 @@ function normalizeRecipient(raw: unknown, idx: number): EsignRecipient {
   const roleRaw = String(r.role ?? 'SIGNER').toUpperCase()
   const role: EsignRecipientRole =
     roleRaw === 'APPROVER' ? 'APPROVER' : roleRaw === 'CC' ? 'CC' : 'SIGNER'
-  const statusRaw = String(r.status ?? r.signingStatus ?? 'PENDING').toUpperCase()
+  const signedAt =
+    typeof (r.signedAt ?? r.signed_at) === 'string' && String(r.signedAt ?? r.signed_at).trim()
+      ? String(r.signedAt ?? r.signed_at)
+      : null
+  const statusRaw = String(
+    r.status ?? r.signingStatus ?? r.signing_status ?? (signedAt ? 'SIGNED' : 'PENDING'),
+  ).toUpperCase()
   const status: EsignRecipientStatus =
-    statusRaw === 'SIGNED'
+    statusRaw === 'SIGNED' || statusRaw === 'COMPLETED'
       ? 'SIGNED'
-      : statusRaw === 'VIEWED'
+      : statusRaw === 'VIEWED' || statusRaw === 'OPENED'
         ? 'VIEWED'
         : statusRaw === 'SENT'
           ? 'SENT'
@@ -288,7 +296,7 @@ function normalizeRecipient(raw: unknown, idx: number): EsignRecipient {
     role,
     signingOrder: Number(r.signingOrder ?? r.signing_order ?? r.order ?? idx + 1),
     status,
-    signedAt: typeof (r.signedAt ?? r.signed_at) === 'string' ? String(r.signedAt ?? r.signed_at) : null,
+    signedAt,
     signingToken: typeof tokenRaw === 'string' && tokenRaw.trim() ? tokenRaw : undefined,
     signingUrl: typeof urlRaw === 'string' && urlRaw.trim() ? urlRaw : undefined,
   }
@@ -384,8 +392,14 @@ function normalizeDocument(raw: unknown): EsignDocument {
     fileName: typeof (r.fileName ?? r.file_name ?? r.filename) === 'string'
       ? String(r.fileName ?? r.file_name ?? r.filename)
       : undefined,
-    fileUrl: typeof (r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url) === 'string'
-      ? String(r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url)
+    fileUrl: typeof (r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url ?? r.documentUrl ?? r.document_url) === 'string'
+      ? String(r.fileUrl ?? r.file_url ?? r.pdfUrl ?? r.pdf_url ?? r.documentUrl ?? r.document_url)
+      : undefined,
+    pdfUrl: typeof (r.pdfUrl ?? r.pdf_url ?? r.fileUrl ?? r.file_url ?? r.documentUrl ?? r.document_url) === 'string'
+      ? String(r.pdfUrl ?? r.pdf_url ?? r.fileUrl ?? r.file_url ?? r.documentUrl ?? r.document_url)
+      : undefined,
+    pdfBase64: typeof (r.pdfBase64 ?? r.pdf_base64 ?? r.documentData ?? r.document_data) === 'string'
+      ? String(r.pdfBase64 ?? r.pdf_base64 ?? r.documentData ?? r.document_data)
       : undefined,
     pageCount: Number.isFinite(pageCountNum) && pageCountNum > 0 ? Math.round(pageCountNum) : 1,
     recipients: recipientsRaw.map(normalizeRecipient),
@@ -522,7 +536,16 @@ export async function getEsignAuditTrail(
     { method: 'GET' },
     ctx,
   )
-  return asArray<unknown>(data, ['events', 'auditTrail', 'audit_trail', 'logs', 'items', 'data']).map(normalizeAuditEvent)
+  return asArray<unknown>(data, [
+    'events',
+    'auditTrail',
+    'audit_trail',
+    'auditLogs',
+    'audit_logs',
+    'logs',
+    'items',
+    'data',
+  ]).map(normalizeAuditEvent)
 }
 
 // ── Public Recipient Token Signing (`/v1/esign/o/:org/sign/:token`) ───────

@@ -1393,7 +1393,7 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                                     setPreviewDoc({
                                       doc: selectedDoc,
                                       enableWatermark: true,
-                                      allowDownload: true,
+                                      allowDownload: selectedDoc.allowDownload !== false,
                                       viewerEmail: 'owner@hanzo.ai',
                                     })
                                   }
@@ -1401,7 +1401,7 @@ export function Dataroom({ requestContext, initialDataroomId }: DataroomProps = 
                                   <Eye size={13} aria-hidden />
                                   {t('Preview PDF')}
                                 </Button>
-                                {selectedDoc.downloadUrl ? (
+                                {selectedDoc.downloadUrl && selectedDoc.allowDownload !== false ? (
                                   <Button size="sm" variant="outline" onClick={() => openExternal(selectedDoc.downloadUrl)}>
                                     <Download size={13} aria-hidden />
                                     {t('Download')}

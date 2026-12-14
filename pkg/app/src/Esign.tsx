@@ -13,7 +13,7 @@
  *   - Cryptographic audit trail with real action names
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '@hanzo/i18n/react'
 import {
   Box,
@@ -99,6 +99,7 @@ function formatTimestamp(iso?: string | null, locale = 'en'): string {
 }
 
 function StatusChip({ status }: { status: EsignDocumentStatus | string }) {
+  const done = status === 'COMPLETED' || status === 'SIGNED'
   return (
     <XStack
       data-slot="esign-status-badge"
@@ -108,16 +109,16 @@ function StatusChip({ status }: { status: EsignDocumentStatus | string }) {
       px="$2"
       py="$0.5"
       rounded="$2"
-      bg={status === 'COMPLETED' ? '$raised' : '$sunken'}
+      bg={done ? '$raised' : '$sunken'}
       borderWidth={1}
       borderColor="$edge"
     >
-      {status === 'COMPLETED' ? (
+      {done ? (
         <CheckCircle2 size={11} color="var(--foreground)" aria-hidden />
       ) : (
         <Clock size={11} color="var(--muted-foreground)" aria-hidden />
       )}
-      <Text fontSize="$1" fontFamily="$mono" fontWeight="500" color={status === 'COMPLETED' ? '$ink' : '$soft'}>
+      <Text fontSize="$1" fontFamily="$mono" fontWeight="500" color={done ? '$ink' : '$soft'}>
         {status}
       </Text>
     </XStack>
@@ -177,6 +178,8 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
   }, [initialPublicRoute])
 
   const [documents, setDocuments] = useState<EsignDocument[]>([])
+  const documentsRef = useRef<EsignDocument[]>([])
+  documentsRef.current = documents
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedDetail, setSelectedDetail] = useState<EsignDocument | null>(null)
@@ -235,20 +238,32 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
 
   const loadDetail = useCallback(
     async (docId: string) => {
+      const fallback = documentsRef.current.find((d) => d.id === docId) ?? null
       try {
         const [doc, audit] = await Promise.all([
           getEsignDocument(docId, ctx),
           getEsignAuditTrail(docId, ctx).catch(() => []),
         ])
-        setSelectedDetail(doc)
-        setAuditEvents(audit.length > 0 ? audit : doc.auditTrail)
+        const merged: EsignDocument = {
+          ...(fallback ?? doc),
+          ...doc,
+          recipients: doc.recipients.length > 0 ? doc.recipients : (fallback?.recipients ?? []),
+          fields: doc.fields.length > 0 ? doc.fields : (fallback?.fields ?? []),
+          auditTrail:
+            audit.length > 0
+              ? audit
+              : doc.auditTrail.length > 0
+                ? doc.auditTrail
+                : (fallback?.auditTrail ?? []),
+        }
+        setSelectedDetail(merged)
+        setAuditEvents(merged.auditTrail)
       } catch {
-        const fallback = documents.find((d) => d.id === docId) ?? null
         setSelectedDetail(fallback)
         setAuditEvents(fallback?.auditTrail ?? [])
       }
     },
-    [ctx, documents],
+    [ctx],
   )
 
   useEffect(() => {
@@ -510,7 +525,7 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
   const activeLocalPdf = activeDoc ? localPdfMap[activeDoc.id] : undefined
 
   return (
-    <YStack data-slot="esign-workspace" flex={1} minH={0} minW={0} overflow="hidden" bg="$background">
+    <YStack data-slot="esign-workspace" flex={1} minH={0} minW={0} width="100%" overflow="hidden" bg="$background">
       {/* Row 1: Top workspace title bar (reserves top-right inset for floating host chrome) */}
       <XStack
         data-slot="workspace-bar"
@@ -768,7 +783,7 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
           dataSlot="esign-empty"
         />
       ) : (
-        <XStack flex={1} minH={0} minW={0} overflow="hidden">
+        <XStack data-slot="esign-split-pane" flex={1} minH={0} minW={0} width="100%" overflow="hidden">
           {/* Desktop Split-Pane Left Envelope List — ALWAYS visible at 320px on $md+, toggles only on $max-md */}
           <YStack
             data-slot="esign-doc-list"
@@ -810,6 +825,7 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
                     {...({ type: 'button', 'aria-current': active ? 'true' : undefined } as object)}
                     data-slot="esign-doc-row"
                     data-doc-id={doc.id}
+                    width="100%"
                     onClick={() => {
                       setSelectedId(doc.id)
                       setMobileDetailOpen(true)
@@ -992,6 +1008,8 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
                     document={activeDoc}
                     localPdfUrl={activeLocalPdf?.previewUrl}
                     localPdfName={activeLocalPdf?.fileName}
+                    pdfUrl={activeDoc.pdfUrl || activeDoc.fileUrl}
+                    pdfBase64={activeLocalPdf?.pdfBase64 || activeDoc.pdfBase64}
                     onUploadPdf={(uploaded) => {
                       setLocalPdfMap((prev) => ({ ...prev, [activeDoc.id]: uploaded }))
                       setSelectedDetail((prev) =>
@@ -1107,6 +1125,8 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
                           <XStack
                             key={rec.id}
                             data-slot="esign-recipient-row"
+                            data-recipient-id={rec.id}
+                            data-recipient-status={rec.status}
                             items="center"
                             justify="space-between"
                             gap="$2"
@@ -1190,6 +1210,7 @@ export function Esign({ requestContext, routeAt = '', onNavigate }: EsignProps =
                             <XStack
                               key={evt.id}
                               data-slot="esign-audit-row"
+                              data-audit-action={evt.action || evt.type}
                               items="flex-start"
                               justify="space-between"
                               gap="$3"

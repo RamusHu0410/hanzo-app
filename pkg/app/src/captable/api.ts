@@ -48,7 +48,14 @@ export class CapTableApiError extends Error {
   }
 }
 
-export type StakeholderType = 'FOUNDER' | 'INVESTOR' | 'EMPLOYEE' | 'ADVISOR' | 'ENTITY'
+export type StakeholderType =
+  | 'FOUNDER'
+  | 'INVESTOR'
+  | 'EMPLOYEE'
+  | 'ADVISOR'
+  | 'OFFICER'
+  | 'BOARD_MEMBER'
+  | 'ENTITY'
 export type ShareClassType = 'COMMON' | 'PREFERRED' | 'OPTION_POOL'
 export type CertificateKind = 'SHARE_CERTIFICATE' | 'OPTION_GRANT' | 'RSU' | 'WARRANT'
 export type ConvertibleKind = 'SAFE_POST_MONEY' | 'SAFE_PRE_MONEY' | 'CONVERTIBLE_NOTE'
@@ -452,6 +459,63 @@ function normalizeCompany(raw: unknown): CapTableCompany {
   }
 }
 
+function normalizeShareClassType(raw: unknown, name?: string): ShareClassType {
+  const up = String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_')
+  if (up === 'PREFERRED' || up.includes('PREFERRED')) return 'PREFERRED'
+  if (
+    up === 'OPTION_POOL' ||
+    up === 'OPTION' ||
+    up === 'OPTIONS' ||
+    up === 'POOL' ||
+    up === 'EQUITY_PLAN' ||
+    up === 'INCENTIVE_PLAN'
+  ) {
+    return 'OPTION_POOL'
+  }
+  if (!up && name && /option\s*pool|incentive\s*(plan|pool)|esop/i.test(name)) {
+    return 'OPTION_POOL'
+  }
+  return 'COMMON'
+}
+
+function normalizeStakeholderRole(
+  r: Record<string, unknown>,
+  fallback?: StakeholderType,
+): StakeholderType | undefined {
+  const candidates = [
+    r.currentRelationship,
+    r.current_relationship,
+    r.relationship,
+    r.role,
+    r.type,
+    r.stakeholderType,
+    r.stakeholder_type,
+  ]
+  for (const cand of candidates) {
+    if (typeof cand !== 'string' || !cand.trim()) continue
+    const up = cand.trim().toUpperCase().replace(/[\s-]+/g, '_')
+    if (
+      up === 'FOUNDER' ||
+      up === 'INVESTOR' ||
+      up === 'EMPLOYEE' ||
+      up === 'ADVISOR' ||
+      up === 'OFFICER' ||
+      up === 'BOARD_MEMBER' ||
+      up === 'ENTITY'
+    ) {
+      return up
+    }
+    if (up === 'EX_EMPLOYEE') return 'EMPLOYEE'
+    if (up === 'CONSULTANT') return 'ADVISOR'
+    if (up === 'EXECUTIVE') return 'OFFICER'
+    if (up === 'BOARD' || up === 'DIRECTOR') return 'BOARD_MEMBER'
+  }
+  return fallback
+}
+
 export function normalizeSummary(raw: unknown): CapTableSummary {
   const r = asRecord(raw)
   const totals = asRecord(r.totals)
@@ -476,34 +540,66 @@ export function normalizeSummary(raw: unknown): CapTableSummary {
       : []
 
   const totalIssuedShares = num(
-    r.totalIssuedShares ?? r.total_issued_shares ?? totals.outstandingShares ?? totals.issuedShares,
+    r.totalIssuedShares ??
+      r.total_issued_shares ??
+      totals.outstandingShares ??
+      totals.issuedShares ??
+      totals.issued,
   )
-  const grantedOptions = num(r.grantedOptions ?? r.granted_options ?? totals.grantedOptions)
-  const fullyDilutedShares = num(
-    r.fullyDilutedShares ?? r.fully_diluted_shares ?? totals.fullyDilutedShares,
+  const grantedOptions = num(
+    r.grantedOptions ?? r.granted_options ?? totals.grantedOptions ?? totals.granted,
+  )
+  const rawFullyDiluted = num(
+    r.fullyDilutedShares ?? r.fully_diluted_shares ?? totals.fullyDilutedShares ?? totals.fullyDiluted,
     totalIssuedShares + grantedOptions,
   )
 
-  const ownershipByClass: ShareClassOwnership[] = byClassRaw.map((entry) => {
+  const preliminaryClasses = byClassRaw.map((entry) => {
     const e = asRecord(entry)
-    const typeRaw = String(e.type ?? e.classType ?? 'COMMON').toUpperCase()
-    const type: ShareClassType =
-      typeRaw === 'PREFERRED' ? 'PREFERRED' : typeRaw === 'OPTION_POOL' ? 'OPTION_POOL' : 'COMMON'
-    const shares = num(e.shares ?? e.issuedShares ?? e.outstandingShares)
-    const pct = hasNum(e.ownershipPct ?? e.ownership_pct ?? e.percentage)
-      ? num(e.ownershipPct ?? e.ownership_pct ?? e.percentage)
-      : fullyDilutedShares > 0
-        ? (shares / fullyDilutedShares) * 100
-        : 0
+    const name = String(e.name ?? e.className ?? e.class_name ?? 'Common')
+    const type = normalizeShareClassType(e.type ?? e.classType ?? e.class_type, name)
+    const shares = num(
+      e.shares ??
+        e.issued ??
+        e.issuedShares ??
+        e.issued_shares ??
+        e.outstandingShares ??
+        e.outstanding ??
+        e.granted ??
+        e.grantedShares,
+    )
+    const authorizedShares = hasNum(e.authorizedShares ?? e.authorized_shares ?? e.authorized)
+      ? num(e.authorizedShares ?? e.authorized_shares ?? e.authorized)
+      : undefined
+    const rawPct = hasNum(e.ownershipPct ?? e.ownership_pct ?? e.percentage ?? e.pct)
+      ? num(e.ownershipPct ?? e.ownership_pct ?? e.percentage ?? e.pct)
+      : undefined
     return {
-      shareClassId: String(e.shareClassId ?? e.share_class_id ?? e.classId ?? e.id ?? e.name ?? ''),
-      name: String(e.name ?? e.className ?? 'Common'),
+      shareClassId: String(e.shareClassId ?? e.share_class_id ?? e.classId ?? e.id ?? name),
+      name,
       type,
       shares,
-      authorizedShares: hasNum(e.authorizedShares ?? e.authorized_shares) ? num(e.authorizedShares ?? e.authorized_shares) : undefined,
-      ownershipPct: pct,
+      authorizedShares,
+      rawPct,
     }
   })
+
+  const classSharesSum = preliminaryClasses.reduce((acc, c) => acc + c.shares, 0)
+  const fullyDilutedShares = rawFullyDiluted > 0 ? rawFullyDiluted : classSharesSum
+
+  const ownershipByClass: ShareClassOwnership[] = preliminaryClasses.map((c) => ({
+    shareClassId: c.shareClassId,
+    name: c.name,
+    type: c.type,
+    shares: c.shares,
+    authorizedShares: c.authorizedShares,
+    ownershipPct:
+      c.rawPct !== undefined && (c.rawPct > 0 || c.shares === 0)
+        ? c.rawPct
+        : fullyDilutedShares > 0
+          ? (c.shares / fullyDilutedShares) * 100
+          : 0,
+  }))
 
   const inferredAuthorized = ownershipByClass.reduce((acc, c) => acc + (c.authorizedShares ?? 0), 0)
   const totalAuthorizedShares = num(
@@ -517,14 +613,16 @@ export function normalizeSummary(raw: unknown): CapTableSummary {
 
   const byStakeholder: StakeholderOwnershipSnapshot[] = byStakeholderRaw.map((entry) => {
     const e = asRecord(entry)
-    const shares = num(e.shares ?? e.outstandingShares)
-    const options = num(e.options ?? e.grantedOptions)
+    const shares = num(e.shares ?? e.issued ?? e.issuedShares ?? e.outstandingShares ?? e.shareCount)
+    const options = num(e.options ?? e.grantedOptions ?? e.optionShares ?? e.optionCount)
     const fd = num(e.fullyDilutedShares ?? e.fully_diluted_shares ?? e.fullyDiluted, shares + options)
-    const typeRaw = typeof e.type === 'string' ? e.type.toUpperCase() : ''
-    const type: StakeholderType | undefined =
-      typeRaw === 'FOUNDER' || typeRaw === 'INVESTOR' || typeRaw === 'EMPLOYEE' || typeRaw === 'ADVISOR' || typeRaw === 'ENTITY'
-        ? typeRaw
-        : undefined
+    const type = normalizeStakeholderRole(e)
+    const rawOwnPct = hasNum(e.ownershipPct ?? e.ownership_pct)
+      ? num(e.ownershipPct ?? e.ownership_pct)
+      : undefined
+    const rawFdPct = hasNum(e.fullyDilutedPct ?? e.fully_diluted_pct ?? e.percentage ?? e.pct)
+      ? num(e.fullyDilutedPct ?? e.fully_diluted_pct ?? e.percentage ?? e.pct)
+      : undefined
     return {
       stakeholderId: String(e.stakeholderId ?? e.stakeholder_id ?? e.id ?? ''),
       name: String(e.name ?? e.stakeholderName ?? ''),
@@ -532,16 +630,18 @@ export function normalizeSummary(raw: unknown): CapTableSummary {
       shares,
       options,
       fullyDilutedShares: fd,
-      ownershipPct: hasNum(e.ownershipPct ?? e.ownership_pct)
-        ? num(e.ownershipPct ?? e.ownership_pct)
-        : totalIssuedShares > 0
-          ? (shares / totalIssuedShares) * 100
-          : 0,
-      fullyDilutedPct: hasNum(e.fullyDilutedPct ?? e.fully_diluted_pct ?? e.percentage)
-        ? num(e.fullyDilutedPct ?? e.fully_diluted_pct ?? e.percentage)
-        : fullyDilutedShares > 0
-          ? (fd / fullyDilutedShares) * 100
-          : 0,
+      ownershipPct:
+        rawOwnPct !== undefined && (rawOwnPct > 0 || shares === 0)
+          ? rawOwnPct
+          : totalIssuedShares > 0
+            ? (shares / totalIssuedShares) * 100
+            : 0,
+      fullyDilutedPct:
+        rawFdPct !== undefined && (rawFdPct > 0 || fd === 0)
+          ? rawFdPct
+          : fullyDilutedShares > 0
+            ? (fd / fullyDilutedShares) * 100
+            : 0,
     }
   })
 
@@ -576,13 +676,37 @@ export function normalizeSummary(raw: unknown): CapTableSummary {
     r.pricePerShareCents ?? r.price_per_share_cents ?? roundsObj.pricePerShareCents,
   )
 
-  const optionPoolAuthorized = num(
-    r.optionPoolAuthorized ?? r.option_pool_authorized ?? totals.optionPoolAuthorized ?? totals.optionPool,
+  const poolClasses = ownershipByClass.filter(
+    (c) => c.type === 'OPTION_POOL' || /option\s*pool|incentive\s*(plan|pool)|esop/i.test(c.name),
   )
-  const optionPoolAvailable = num(
-    r.optionPoolAvailable ?? r.option_pool_available ?? totals.optionPoolAvailable,
-    Math.max(0, optionPoolAuthorized - grantedOptions),
+  const inferredPoolAuthorized = poolClasses.reduce((acc, c) => acc + (c.authorizedShares ?? 0), 0)
+  const inferredPoolIssued = poolClasses.reduce((acc, c) => acc + c.shares, 0)
+
+  const rawPoolAuthorized =
+    r.optionPoolAuthorized ??
+    r.option_pool_authorized ??
+    totals.optionPoolAuthorized ??
+    totals.option_pool_authorized ??
+    totals.optionPool ??
+    totals.optionPoolTotal
+  const optionPoolAuthorized =
+    hasNum(rawPoolAuthorized) && num(rawPoolAuthorized) > 0
+      ? num(rawPoolAuthorized)
+      : inferredPoolAuthorized
+
+  const rawPoolAvailable =
+    r.optionPoolAvailable ??
+    r.option_pool_available ??
+    totals.optionPoolAvailable ??
+    totals.option_pool_available
+  const computedPoolAvailable = Math.max(
+    0,
+    optionPoolAuthorized - (inferredPoolIssued > 0 ? inferredPoolIssued : grantedOptions),
   )
+  const optionPoolAvailable =
+    hasNum(rawPoolAvailable) && (num(rawPoolAvailable) > 0 || computedPoolAvailable === 0)
+      ? num(rawPoolAvailable)
+      : computedPoolAvailable
 
   const companyNameRaw = r.companyName ?? r.company_name ?? companyObj.name
   return {
@@ -606,15 +730,11 @@ export function normalizeSummary(raw: unknown): CapTableSummary {
   }
 }
 
-function normalizeStakeholder(raw: unknown): Stakeholder {
+export function normalizeStakeholder(raw: unknown): Stakeholder {
   const r = asRecord(raw)
-  const typeRaw = String(r.type ?? r.role ?? 'INVESTOR').toUpperCase()
-  const type: StakeholderType =
-    typeRaw === 'FOUNDER' || typeRaw === 'EMPLOYEE' || typeRaw === 'ADVISOR' || typeRaw === 'ENTITY'
-      ? typeRaw
-      : 'INVESTOR'
-  const shares = num(r.shares ?? r.outstandingShares)
-  const options = num(r.options ?? r.grantedOptions)
+  const type = normalizeStakeholderRole(r, 'INVESTOR') ?? 'INVESTOR'
+  const shares = num(r.shares ?? r.issued ?? r.issuedShares ?? r.outstandingShares)
+  const options = num(r.options ?? r.grantedOptions ?? r.optionShares)
   return {
     id: String(r.id ?? ''),
     name: String(r.name ?? ''),
@@ -622,18 +742,17 @@ function normalizeStakeholder(raw: unknown): Stakeholder {
     type,
     shares,
     options,
-    fullyDilutedShares: num(r.fullyDilutedShares ?? r.fully_diluted_shares, shares + options),
+    fullyDilutedShares: num(r.fullyDilutedShares ?? r.fully_diluted_shares ?? r.fullyDiluted, shares + options),
     ownershipPct: num(r.ownershipPct ?? r.ownership_pct),
     fullyDilutedPct: num(r.fullyDilutedPct ?? r.fully_diluted_pct ?? r.ownershipPct ?? r.ownership_pct),
     createdAt: typeof (r.createdAt ?? r.created_at) === 'string' ? String(r.createdAt ?? r.created_at) : undefined,
   }
 }
 
-function normalizeShareClass(raw: unknown): ShareClass {
+export function normalizeShareClass(raw: unknown): ShareClass {
   const r = asRecord(raw)
-  const typeRaw = String(r.type ?? r.classType ?? 'COMMON').toUpperCase()
-  const type: ShareClassType =
-    typeRaw === 'PREFERRED' ? 'PREFERRED' : typeRaw === 'OPTION_POOL' ? 'OPTION_POOL' : 'COMMON'
+  const name = String(r.name ?? r.className ?? r.class_name ?? '')
+  const type = normalizeShareClassType(r.type ?? r.classType ?? r.class_type, name)
   const liqText = typeof (r.liquidationPreference ?? r.liquidation_preference) === 'string'
     ? String(r.liquidationPreference ?? r.liquidation_preference)
     : undefined
@@ -649,11 +768,11 @@ function normalizeShareClass(raw: unknown): ShareClass {
         : false
 
   return {
-    id: String(r.id ?? ''),
-    name: String(r.name ?? ''),
+    id: String(r.id ?? r.shareClassId ?? r.share_class_id ?? ''),
+    name,
     type,
-    authorizedShares: num(r.authorizedShares ?? r.authorized_shares),
-    issuedShares: num(r.issuedShares ?? r.issued_shares ?? r.outstandingShares),
+    authorizedShares: num(r.authorizedShares ?? r.authorized_shares ?? r.authorized),
+    issuedShares: num(r.issuedShares ?? r.issued_shares ?? r.issued ?? r.outstandingShares ?? r.outstanding ?? r.granted),
     parValueCents: toOptionalCents(r.parValue ?? r.par_value, r.parValueCents ?? r.par_value_cents),
     pricePerShareCents: toOptionalCents(r.pricePerShare ?? r.price_per_share, r.pricePerShareCents ?? r.price_per_share_cents),
     liquidationPreference: liqText ?? (liqMult ? `${liqMult}x ${participating ? 'participating' : 'non-participating'}` : undefined),
@@ -668,8 +787,12 @@ function normalizeShareClass(raw: unknown): ShareClass {
 
 function normalizeOptionPlan(raw: unknown): OptionPlan {
   const r = asRecord(raw)
-  const authorized = num(r.authorizedShares ?? r.authorized_shares ?? r.poolSize ?? r.totalShares)
-  const granted = num(r.grantedShares ?? r.granted_shares ?? r.issuedShares)
+  const authorized = num(
+    r.authorizedShares ?? r.authorized_shares ?? r.authorized ?? r.totalPool ?? r.total_pool ?? r.poolSize ?? r.totalShares,
+  )
+  const granted = num(r.grantedShares ?? r.granted_shares ?? r.granted ?? r.issuedShares ?? r.issued)
+  const rawAvail = r.availableShares ?? r.available_shares ?? r.available
+  const computedAvail = Math.max(0, authorized - granted)
   return {
     id: String(r.id ?? ''),
     name: String(r.name ?? 'Equity Incentive Plan'),
@@ -678,7 +801,7 @@ function normalizeOptionPlan(raw: unknown): OptionPlan {
       : undefined,
     authorizedShares: authorized,
     grantedShares: granted,
-    availableShares: num(r.availableShares ?? r.available_shares, Math.max(0, authorized - granted)),
+    availableShares: hasNum(rawAvail) && (num(rawAvail) > 0 || computedAvail === 0) ? num(rawAvail) : computedAvail,
     boardApprovalDate: typeof (r.boardApprovalDate ?? r.board_approval_date) === 'string'
       ? String(r.boardApprovalDate ?? r.board_approval_date)
       : undefined,

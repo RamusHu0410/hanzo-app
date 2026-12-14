@@ -419,12 +419,60 @@ export function SignaturePad({ initialName = '', modeLabel, onApply, onCancel }:
   )
 }
 
+/** Build a renderable PDF preview URL from a remote/blob URL or base64 payload. */
+function usePdfPreviewUrl(rawUrl?: string, rawBase64?: string, page = 1): string | undefined {
+  const [blobUrl, setBlobUrl] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (rawUrl || !rawBase64) {
+      setBlobUrl(undefined)
+      return
+    }
+    const cleaned = rawBase64.replace(/^data:application\/pdf;base64,/i, '').trim()
+    if (!cleaned) {
+      setBlobUrl(undefined)
+      return
+    }
+    if (
+      typeof atob === 'function' &&
+      typeof Blob !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      try {
+        const bin = atob(cleaned)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+        setBlobUrl(url)
+        return () => {
+          URL.revokeObjectURL?.(url)
+        }
+      } catch {
+        // Fall through to inline data URI
+      }
+    }
+    setBlobUrl(`data:application/pdf;base64,${cleaned}`)
+    return undefined
+  }, [rawBase64, rawUrl])
+
+  return useMemo(() => {
+    const base = rawUrl || blobUrl
+    if (!base) return undefined
+    if (base.startsWith('data:')) return base
+    const sep = base.includes('#') ? '&' : '#'
+    return `${base}${sep}page=${page}&toolbar=0&navpanes=0`
+  }, [blobUrl, page, rawUrl])
+}
+
 // ── Interactive PDF Field Placement Studio ────────────────────────────────
 
 export interface FieldPlacementStudioProps {
   document: EsignDocument
   localPdfUrl?: string
   localPdfName?: string
+  pdfUrl?: string
+  pdfBase64?: string
   onUploadPdf?: (pdf: UploadedPdfPayload) => void
   onPlaceField: (input: CreateEsignFieldInput) => Promise<void>
   busy?: boolean
@@ -434,6 +482,8 @@ export function FieldPlacementStudio({
   document: doc,
   localPdfUrl,
   localPdfName,
+  pdfUrl,
+  pdfBase64,
   onUploadPdf,
   onPlaceField,
   busy = false,
@@ -516,7 +566,11 @@ export function FieldPlacementStudio({
     }
   }
 
-  const pdfSourceUrl = localPdfUrl || doc.fileUrl
+  const pdfSourceUrl = usePdfPreviewUrl(
+    localPdfUrl || pdfUrl || doc.pdfUrl || doc.fileUrl,
+    pdfBase64 || doc.pdfBase64,
+    page,
+  )
   const pdfLabel = localPdfName || doc.fileName || `${doc.title}.pdf`
 
   return (
@@ -617,9 +671,26 @@ export function FieldPlacementStudio({
       ) : null}
 
       {/* Interactive PDF Page Canvas */}
+      {pdfSourceUrl ? (
+        <XStack items="center" justify="space-between" gap="$2" maxW={680} width="100%">
+          <XStack items="center" gap="$1.5" minW={0} flex={1}>
+            <FileText size={13} color="var(--muted-foreground)" aria-hidden />
+            <Text fontSize="$1" fontWeight="600" color="$ink" numberOfLines={1}>
+              {pdfLabel}
+            </Text>
+          </XStack>
+          <Text fontSize="$1" color="$soft" numberOfLines={1}>
+            {canEdit
+              ? t('Click on the document to place {tool}', { tool: FIELD_DIMENSIONS[activeTool].label })
+              : t('Envelope {status}', { status: doc.status })}
+          </Text>
+        </XStack>
+      ) : null}
+
       <YStack
         ref={setStageNode}
         data-slot="esign-pdf-canvas"
+        data-has-pdf={pdfSourceUrl ? 'true' : 'false'}
         position="relative"
         width="100%"
         maxW={680}
@@ -633,10 +704,11 @@ export function FieldPlacementStudio({
         cursor={canEdit ? 'crosshair' : 'default'}
         onClick={(e: unknown) => void handleStageClick(e as React.MouseEvent<HTMLDivElement>)}
       >
-        {/* Underlying PDF viewer or clean document sheet */}
+        {/* Underlying embedded PDF preview beneath the interactive field-placement canvas */}
         {pdfSourceUrl ? (
           <Box
             render="object"
+            data-slot="esign-pdf-embed"
             {...({ data: pdfSourceUrl, type: 'application/pdf', 'aria-label': pdfLabel } as object)}
             position="absolute"
             t={0}
@@ -647,30 +719,29 @@ export function FieldPlacementStudio({
             height="100%"
             pointerEvents="none"
           />
-        ) : null}
-
-        {/* Structured document backdrop visible when PDF plugin unavailable or awaiting upload */}
-        <YStack p="$5" gap="$3" pointerEvents="none">
-          <XStack items="center" justify="space-between" gap="$2">
-            <XStack items="center" gap="$2">
-              <FileText size={16} color="var(--muted-foreground)" aria-hidden />
-              <Text fontSize="$2" fontWeight="600" color="$ink">
-                {pdfLabel}
+        ) : (
+          <YStack p="$5" gap="$3" pointerEvents="none">
+            <XStack items="center" justify="space-between" gap="$2">
+              <XStack items="center" gap="$2">
+                <FileText size={16} color="var(--muted-foreground)" aria-hidden />
+                <Text fontSize="$2" fontWeight="600" color="$ink">
+                  {pdfLabel}
+                </Text>
+              </XStack>
+              <Text fontSize="$1" fontFamily="$mono" color="$faint">
+                {t('Page {page}', { page: String(page) })}
               </Text>
             </XStack>
-            <Text fontSize="$1" fontFamily="$mono" color="$faint">
-              {t('Page {page}', { page: String(page) })}
+            <Separator />
+            <Text fontSize="$2" color="$soft">
+              {canEdit
+                ? t('Click anywhere on this page to place a {tool} field with live percentage coordinates.', {
+                    tool: FIELD_DIMENSIONS[activeTool].label,
+                  })
+                : t('Envelope is locked ({status}). Placed fields are shown below.', { status: doc.status })}
             </Text>
-          </XStack>
-          <Separator />
-          <Text fontSize="$2" color="$soft">
-            {canEdit
-              ? t('Click anywhere on this page to place a {tool} field with live percentage coordinates.', {
-                  tool: FIELD_DIMENSIONS[activeTool].label,
-                })
-              : t('Envelope is locked ({status}). Placed fields are shown below.', { status: doc.status })}
-          </Text>
-        </YStack>
+          </YStack>
+        )}
 
         {/* Placed Field Overlays (exact % x/y/w/h via @hanzo/gui props) */}
         {pageFields.map((field) => {
@@ -685,6 +756,7 @@ export function FieldPlacementStudio({
               data-field-id={field.id}
               data-field-type={field.type}
               position="absolute"
+              z="var(--z-raised)"
               l={`${field.x}%`}
               t={`${field.y}%`}
               width={`${field.width}%`}
@@ -800,6 +872,11 @@ export function PublicSigningView({ orgSlug, signingToken, requestContext, onBac
     [requiredFields],
   )
   const progressPct = requiredFields.length > 0 ? (filledRequiredCount / requiredFields.length) * 100 : 100
+  const publicPdfUrl = usePdfPreviewUrl(
+    session?.document.pdfUrl || session?.document.fileUrl,
+    session?.document.pdfBase64,
+    1,
+  )
 
   const handleFieldSubmit = useCallback(
     async (fieldId: string, value: string) => {
@@ -1024,6 +1101,33 @@ export function PublicSigningView({ orgSlug, signingToken, requestContext, onBac
             </XStack>
             <Progress value={progressPct} />
           </YStack>
+
+          {publicPdfUrl ? (
+            <YStack
+              data-slot="esign-public-pdf-preview"
+              position="relative"
+              width="100%"
+              maxW={720}
+              minH={320}
+              rounded="$4"
+              bg="$panel"
+              borderWidth={1}
+              borderColor="$edge"
+              overflow="hidden"
+            >
+              <Box
+                render="object"
+                data-slot="esign-public-pdf-embed"
+                {...({
+                  data: publicPdfUrl,
+                  type: 'application/pdf',
+                  'aria-label': session.document.fileName || session.document.title,
+                } as object)}
+                width="100%"
+                height={320}
+              />
+            </YStack>
+          ) : null}
 
           {/* Interactive Signer Fields */}
           <YStack gap="$2.5" data-slot="esign-public-fields">

@@ -22,6 +22,8 @@ import {
   listSafes,
   listShareClasses,
   listShares,
+  normalizeShareClass,
+  normalizeStakeholder,
   normalizeSummary,
   transferShares,
   updateCompany,
@@ -74,6 +76,66 @@ describe('CapTable 31-route backend contract (hanzoai/cloud/apps/captable)', () 
     expect(parsed.notesTotalCents).toBe(25_000_000)
     expect(parsed.ownershipByClass).toHaveLength(2)
     expect(parsed.byStakeholder).toHaveLength(1)
+  })
+
+  test('computes real share class issued %, optionPoolAvailable, and currentRelationship badges from real Go backend wire shape', () => {
+    const summary = normalizeSummary({
+      company: { name: 'Hanzo AI Inc.' },
+      totals: {
+        outstandingShares: 12_000_000,
+        grantedOptions: 850_000,
+        fullyDilutedShares: 12_850_000,
+        authorizedShares: 15_000_000,
+        stakeholders: 4,
+        shareClasses: 3,
+      },
+      byShareClass: [
+        { shareClassId: 'sc_common', name: 'Common Stock', classType: 'COMMON', authorized: 10_000_000, issued: 10_000_000 },
+        { shareClassId: 'sc_pref', name: 'Series Seed Preferred', classType: 'PREFERRED', authorized: 3_000_000, issued: 2_000_000 },
+        { shareClassId: 'sc_pool', name: '2026 Option Pool', classType: 'OPTION_POOL', authorized: 2_000_000, issued: 850_000 },
+      ],
+      rounds: { count: 1, totalRaised: 15_000_000, latestValuation: 150_000_000, pricePerShare: 7.5 },
+    })
+
+    expect(summary.ownershipByClass[0]!.shares).toBe(10_000_000)
+    expect(summary.ownershipByClass[0]!.ownershipPct).toBeCloseTo(77.82, 2)
+    expect(summary.ownershipByClass[1]!.shares).toBe(2_000_000)
+    expect(summary.ownershipByClass[1]!.ownershipPct).toBeCloseTo(15.56, 2)
+    expect(summary.ownershipByClass[2]!.shares).toBe(850_000)
+    expect(summary.ownershipByClass[2]!.ownershipPct).toBeCloseTo(6.61, 2)
+    expect(summary.optionPoolAuthorized).toBe(2_000_000)
+    expect(summary.optionPoolAvailable).toBe(1_150_000)
+    expect(summary.latestValuationCents).toBe(15_000_000_000)
+
+    const cls = normalizeShareClass({
+      shareClassId: 'sc_common',
+      name: 'Common Stock',
+      classType: 'COMMON',
+      authorized: 10_000_000,
+      issued: 10_000_000,
+    })
+    expect(cls.id).toBe('sc_common')
+    expect(cls.authorizedShares).toBe(10_000_000)
+    expect(cls.issuedShares).toBe(10_000_000)
+
+    expect(
+      normalizeStakeholder({ id: 'sh_1', name: 'Zach Kelling', type: 'INDIVIDUAL', currentRelationship: 'FOUNDER' }).type,
+    ).toBe('FOUNDER')
+    expect(
+      normalizeStakeholder({ id: 'sh_2', name: 'Lead Engineer', type: 'INDIVIDUAL', currentRelationship: 'EMPLOYEE' }).type,
+    ).toBe('EMPLOYEE')
+    expect(
+      normalizeStakeholder({ id: 'sh_3', name: 'Strategic Advisor', type: 'INDIVIDUAL', currentRelationship: 'ADVISOR' }).type,
+    ).toBe('ADVISOR')
+    expect(
+      normalizeStakeholder({ id: 'sh_4', name: 'General Counsel', type: 'INDIVIDUAL', currentRelationship: 'OFFICER' }).type,
+    ).toBe('OFFICER')
+    expect(
+      normalizeStakeholder({ id: 'sh_5', name: 'Independent Director', type: 'INDIVIDUAL', currentRelationship: 'BOARD_MEMBER' }).type,
+    ).toBe('BOARD_MEMBER')
+    expect(
+      normalizeStakeholder({ id: 'sh_6', name: 'Horizon Ventures', type: 'INSTITUTION', currentRelationship: 'INVESTOR' }).type,
+    ).toBe('INVESTOR')
   })
 
   test('hits canonical /classes, /plans, /shares, /shares/transfer, /options, /safes, /rounds/* routes', async () => {
