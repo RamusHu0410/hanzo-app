@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { body, catches, details, fingerprint, hear, lines, note, pathOf, screenOf, scrub } from './fault'
 import { VERSION } from './version.gen'
 
@@ -381,6 +381,60 @@ describe('send to central collector', () => {
       expect(stillDown.status).toBe(503)
       expect(attempts).toBe(4)
       expect(heard).toEqual([])
+    } finally {
+      unsub()
+      if (!hadWindow) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = origWindow
+    }
+  })
+
+  test('suppresses global error banner and retries once for transient 502/503/504 on GET /v1/provider and /v1/connection', async () => {
+    vi.resetModules()
+    const { isTransientProviderCatalog, catches: freshCatches, listen, hear } = await import('./fault')
+    expect(isTransientProviderCatalog('/v1/provider', 503)).toBe(true)
+    expect(isTransientProviderCatalog('/v1/provider', 502)).toBe(true)
+    expect(isTransientProviderCatalog('/v1/connection', 504)).toBe(true)
+    expect(isTransientProviderCatalog('/v1/provider', 500)).toBe(false)
+    expect(isTransientProviderCatalog('/v1/chat/completions', 503)).toBe(false)
+
+    expect(freshCatches('http', 'GET /v1/provider answered 503', '/chat')).toBeNull()
+    expect(freshCatches('http', 'GET /v1/connection answered 503', '/chat')).toBeNull()
+    expect(freshCatches('http', 'GET /v1/provider answered 500', '/chat')).not.toBeNull()
+    expect(freshCatches('http', 'POST /v1/provider/slack/connect answered 503', '/chat')).not.toBeNull()
+
+    const hadWindow = 'window' in globalThis
+    const origWindow = (globalThis as { window?: unknown }).window
+    let attempts = 0
+    const mockWindow = {
+      location: { href: 'https://hanzo.app/chat', hostname: 'hanzo.app', protocol: 'https:', origin: 'https://hanzo.app' },
+      addEventListener: () => {},
+      fetch: async () => {
+        attempts++
+        if (attempts === 1) return new Response('{"detail":"list: provider store temporarily unavailable"}', { status: 503 })
+        if (attempts === 2) return new Response('{"providers":[]}', { status: 200 })
+        return new Response('unavailable', { status: 503 })
+      },
+    }
+    ;(globalThis as { window?: unknown }).window = mockWindow
+    const heard: string[] = []
+    const unsub = hear((c) => heard.push(c.message))
+    try {
+      listen()
+      const recovered = await (mockWindow.fetch as typeof fetch)('https://api.hanzo.ai/v1/provider')
+      expect(recovered.status).toBe(200)
+      expect(attempts).toBe(2)
+
+      // Persistent 503 on GET /v1/provider retries once and stays silent on the global banner.
+      const stillDown = await (mockWindow.fetch as typeof fetch)('https://api.hanzo.ai/v1/provider')
+      expect(stillDown.status).toBe(503)
+      expect(attempts).toBe(4)
+      expect(heard).toEqual([])
+
+      // Mutating POST /v1/provider/github/connect 503 is NOT suppressed and NOT retried.
+      const postRes = await (mockWindow.fetch as typeof fetch)('https://api.hanzo.ai/v1/provider/github/connect', { method: 'POST' })
+      expect(postRes.status).toBe(503)
+      expect(attempts).toBe(5)
+      expect(heard).toEqual(['POST /v1/provider/github/connect answered 503'])
     } finally {
       unsub()
       if (!hadWindow) delete (globalThis as { window?: unknown }).window

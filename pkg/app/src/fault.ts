@@ -134,6 +134,8 @@ const PREF_PATH_RE = /^\/v1\/pref(?:\/|$)/i
 const TRANSIENT_PREF_HTTP_RE = /^(?:GET|PATCH)\s+\/v1\/pref(?:\/|\s)\s*answered\s+50[234]\b/i
 const BILLING_TIER_PATH_RE = /^\/v1\/billing\/tier(?:\/|$)/i
 const TRANSIENT_BILLING_TIER_HTTP_RE = /^GET\s+\/v1\/billing\/tier(?:\/|\s)\s*answered\s+50[234]\b/i
+const PROVIDER_CATALOG_PATH_RE = /^\/v1\/(?:provider|connection)(?:\/|$)/i
+const TRANSIENT_PROVIDER_CATALOG_HTTP_RE = /^GET\s+\/v1\/(?:provider|connection)(?:\/|\s)\s*answered\s+50[234]\b/i
 const RESIZE_OBSERVER_NOISE_RE = /resizeobserver loop/i
 const ABORT_NOISE_RE = /signal is aborted|the user aborted a request/i
 const EXTENSION_FRAME_RE = /\b(?:chrome|moz|safari-web?)-extension:\/\//i
@@ -146,6 +148,11 @@ export function isTransientPrefSync(path: string, status: number): boolean {
 /** True when a /v1/billing/tier read hits a transient 502/503/504 (e.g. plugin cold-wake or reload). */
 export function isTransientBillingTier(path: string, status: number): boolean {
   return BILLING_TIER_PATH_RE.test(path) && (status === 502 || status === 503 || status === 504)
+}
+
+/** True when a /v1/provider or /v1/connection catalog read hits a transient 502/503/504 (e.g. SQL proxy fence or plugin reload). */
+export function isTransientProviderCatalog(path: string, status: number): boolean {
+  return PROVIDER_CATALOG_PATH_RE.test(path) && (status === 502 || status === 503 || status === 504)
 }
 
 /** True when `url` targets the telemetry/event ingest endpoint itself. */
@@ -168,7 +175,12 @@ export function isEventIngestUrl(url: string): boolean {
 export function isBenignNoise(kind: Kind, rawMessage: string, rawStack: string, err?: unknown): boolean {
   if (kind === 'http') {
     const trimmed = rawMessage.trim()
-    if (TRANSIENT_PREF_HTTP_RE.test(trimmed) || TRANSIENT_BILLING_TIER_HTTP_RE.test(trimmed)) return true
+    if (
+      TRANSIENT_PREF_HTTP_RE.test(trimmed) ||
+      TRANSIENT_BILLING_TIER_HTTP_RE.test(trimmed) ||
+      TRANSIENT_PROVIDER_CATALOG_HTTP_RE.test(trimmed)
+    )
+      return true
   }
   if (RESIZE_OBSERVER_NOISE_RE.test(rawMessage)) return true
   if (typeof err === 'object' && err && (err as { name?: unknown }).name === 'AbortError') return true
@@ -241,8 +253,10 @@ export function listen(): void {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const path = pathOf(url)
       const method = (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase()
-      // Single quick retry on transient 502/503/504 for idempotent GET /v1/billing/tier (e.g. plugin reload).
-      if (method === 'GET' && isTransientBillingTier(path, res.status) && !init?.signal?.aborted) {
+      // Single quick retry on transient 502/503/504 for idempotent background catalog/tier GETs (e.g. plugin reload or SQL proxy fence).
+      const transientGet =
+        method === 'GET' && (isTransientBillingTier(path, res.status) || isTransientProviderCatalog(path, res.status))
+      if (transientGet && !init?.signal?.aborted) {
         await new Promise((r) => setTimeout(r, 400))
         if (!init?.signal?.aborted) {
           try {
@@ -252,13 +266,14 @@ export function listen(): void {
           }
         }
       }
-      // The report's own calls, telemetry ingest, and transient background /v1/pref or /v1/billing/tier 502/503/504 calls must never trigger the global error banner.
+      // The report's own calls, telemetry ingest, and transient background /v1/pref, /v1/billing/tier, or /v1/provider|/v1/connection GET 502/503/504 calls must never trigger the global error banner.
       if (
         res.status >= 500 &&
         path.startsWith('/v1/') &&
         !isEventIngestUrl(url) &&
         !isTransientPrefSync(path, res.status) &&
-        !isTransientBillingTier(path, res.status) &&
+        !(method === 'GET' && isTransientBillingTier(path, res.status)) &&
+        !(method === 'GET' && isTransientProviderCatalog(path, res.status)) &&
         sendingCount === 0
       ) {
         catches('http', `${method} ${path} answered ${res.status}`)
