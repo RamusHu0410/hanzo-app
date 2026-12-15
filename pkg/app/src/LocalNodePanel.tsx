@@ -20,7 +20,9 @@ import {
   loadNodeModel,
   rollbackNodeModel,
   startNodePull,
+  subscribeNodeEvents,
   unloadNodeModel,
+  type NodeEventSnapshot,
   type NodeModel,
   type NodePull,
   type NodeRuntime,
@@ -30,7 +32,7 @@ import {
 export interface LocalNodePanelProps {
   /** Override `hanzod` loopback URL (defaults to `getHanzodUrl()`, i.e. `http://127.0.0.1:3690`). */
   baseUrl?: string
-  /** Polling interval in ms when idle (set to 0 to disable polling). Defaults to 4000. */
+  /** Fallback polling interval in ms only when SSE (`EventSource`) is unavailable (0 disables polling). Defaults to 0 (SSE-only). */
   pollIntervalMs?: number
   /** Compact layout for sidebars, drawers, and IDE webviews. */
   compact?: boolean
@@ -128,7 +130,7 @@ function storeLabel(store: string): string {
  */
 export function LocalNodePanel({
   baseUrl,
-  pollIntervalMs = 4000,
+  pollIntervalMs = 0,
   compact = false,
   onUseInChat,
   onModelLoaded,
@@ -153,6 +155,8 @@ export function LocalNodePanel({
   const [selectedChatModel, setSelectedChatModel] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sseConnected, setSseConnected] = useState<boolean>(false)
+  const lastSeqRef = useRef<number>(0)
   const mountedRef = useRef(true)
 
   const reqOpts = useMemo(
@@ -191,14 +195,65 @@ export function LocalNodePanel({
 
   const hasActivePulls = pulls.some((p) => p.state === 'pulling' || p.state === 'queued')
 
+  // Subscribe to hanzod's coalesced SSE stream (`GET /v1/events`) for realtime
+  // updates with zero polling. Automatically pauses while the tab is hidden.
   useEffect(() => {
-    if (pollIntervalMs <= 0) return
-    const interval = hasActivePulls ? Math.min(pollIntervalMs, 1200) : pollIntervalMs
+    let cleanup: (() => void) | null = null
+    const connect = () => {
+      cleanup?.()
+      cleanup = subscribeNodeEvents({
+        baseUrl: resolvedUrl,
+        onOpen: () => {
+          if (mountedRef.current) setSseConnected(true)
+        },
+        onError: () => {
+          if (mountedRef.current) setSseConnected(false)
+        },
+        onSnapshot: (snap: NodeEventSnapshot) => {
+          if (!mountedRef.current) return
+          setSseConnected(true)
+          if (snap.seq && snap.seq === lastSeqRef.current) return
+          lastSeqRef.current = snap.seq
+          void refresh(true)
+        },
+      })
+    }
+
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return
+      if (document.hidden) {
+        cleanup?.()
+        cleanup = null
+      } else {
+        connect()
+      }
+    }
+
+    connect()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
+      cleanup?.()
+    }
+  }, [resolvedUrl, refresh])
+
+  // Never poll when SSE is active; only honor explicit pollIntervalMs fallback
+  // (or active pull progress when SSE is disconnected).
+  useEffect(() => {
+    if (sseConnected) return
+    if (pollIntervalMs <= 0 && !hasActivePulls) return
+    const interval = hasActivePulls
+      ? Math.min(pollIntervalMs > 0 ? pollIntervalMs : 2500, 2500)
+      : pollIntervalMs
     const id = setInterval(() => {
       void refresh(true)
     }, interval)
     return () => clearInterval(id)
-  }, [pollIntervalMs, hasActivePulls, refresh])
+  }, [sseConnected, pollIntervalMs, hasActivePulls, refresh])
 
   const displayRuntimes = useMemo(
     () => mergeRuntimes(runtimes, defaultRuntime),

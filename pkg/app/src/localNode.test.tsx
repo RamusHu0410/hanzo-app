@@ -574,4 +574,83 @@ describe('LocalNodePanel shared monochrome UI', () => {
 
     act(() => root.unmount())
   })
+
+  test('subscribes to hanzod /v1/events SSE instead of polling when EventSource is available', async () => {
+    const openedUrls: string[] = []
+    let snapshotHandler: ((ev: MessageEvent) => void) | null = null
+    let closed = false
+
+    class MockEventSource {
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(url: string) {
+        openedUrls.push(url)
+        queueMicrotask(() => this.onopen?.())
+      }
+      addEventListener(type: string, fn: (ev: MessageEvent) => void) {
+        if (type === 'snapshot') snapshotHandler = fn
+      }
+      removeEventListener() {}
+      close() {
+        closed = true
+      }
+    }
+
+    const prevES = (globalThis as unknown as { EventSource?: unknown }).EventSource
+    ;(globalThis as unknown as { EventSource: unknown }).EventSource = MockEventSource
+
+    try {
+      let statusFetches = 0
+      const mockFetch = vi.fn(async (url: string) => {
+        if (url.endsWith('/v1/engine/status')) {
+          statusFetches += 1
+          return jsonResponse({
+            status: 'running',
+            engine_running: true,
+            active_runtime: 'hanzo-engine',
+            default_runtime: 'hanzo-engine',
+            active_model: 'zen-7',
+            runtimes: [],
+          })
+        }
+        if (url.endsWith('/v1/engine/runtimes')) return jsonResponse({ default_runtime: 'hanzo-engine', runtimes: [] })
+        if (url.endsWith('/v1/engine/models')) return jsonResponse({ data: [] })
+        if (url.endsWith('/v1/engine/pulls')) return jsonResponse({ pulls: [] })
+        return jsonResponse({}, 404)
+      }) as unknown as typeof fetch
+
+      const root = createRoot(host)
+      act(() => {
+        root.render(
+          createElement(LocalNodePanel, {
+            baseUrl: 'http://127.0.0.1:3690',
+            fetchImpl: mockFetch,
+          }),
+        )
+      })
+      await flushUi()
+
+      expect(openedUrls).toEqual(['http://127.0.0.1:3690/v1/events'])
+      expect(statusFetches).toBe(1)
+
+      // Push an SSE snapshot with seq=2 — triggers exactly one refresh.
+      act(() => {
+        snapshotHandler?.({ data: JSON.stringify({ seq: 2, node: 'evo', loaded: [], disk_models: [], services: [], peers: [] }) } as MessageEvent)
+      })
+      await flushUi()
+      expect(statusFetches).toBe(2)
+
+      // Duplicate seq=2 snapshot must be ignored (no redundant refresh).
+      act(() => {
+        snapshotHandler?.({ data: JSON.stringify({ seq: 2, node: 'evo', loaded: [], disk_models: [], services: [], peers: [] }) } as MessageEvent)
+      })
+      await flushUi()
+      expect(statusFetches).toBe(2)
+
+      act(() => root.unmount())
+      expect(closed).toBe(true)
+    } finally {
+      ;(globalThis as unknown as { EventSource?: unknown }).EventSource = prevES
+    }
+  })
 })

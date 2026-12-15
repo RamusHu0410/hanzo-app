@@ -924,3 +924,62 @@ export async function* streamNodeChat(
     }
   }
 }
+
+export interface NodeEventSnapshot {
+  seq: number
+  ts_ms: number
+  node: string
+  version: string
+  http_addr: string
+  cloud_url: string
+  loaded: Array<{ id: string; port: number; source: string; managed: boolean }>
+  disk_models: Array<{ id: string; title: string; size_gib: number }>
+  services: Array<{ unit: string; label: string; active: boolean }>
+  gpu_mem_gib?: number | null
+  ram_used_gib?: number | null
+  ram_total_gib?: number | null
+  self_card?: Record<string, unknown> | null
+  peers: Array<Record<string, unknown>>
+}
+
+export interface NodeEventSubscriptionOptions {
+  baseUrl?: string
+  onSnapshot: (snapshot: NodeEventSnapshot) => void
+  onOpen?: () => void
+  onError?: () => void
+}
+
+/**
+ * Subscribes to `hanzod`'s coalesced Server-Sent Events stream (`GET /v1/events`).
+ * Returns a cleanup function that closes the underlying `EventSource`, or `null`
+ * in environments where `EventSource` is unavailable.
+ */
+export function subscribeNodeEvents(
+  opts: NodeEventSubscriptionOptions,
+): (() => void) | null {
+  if (typeof EventSource === 'undefined') return null
+  const base = getHanzodUrl(opts.baseUrl).replace(/\/+$/, '')
+  const es = new EventSource(`${base}/v1/events`)
+
+  const handleSnapshot = (ev: MessageEvent) => {
+    try {
+      const parsed = JSON.parse(String(ev.data)) as NodeEventSnapshot
+      opts.onSnapshot(parsed)
+    } catch {
+      // Ignore malformed SSE frames
+    }
+  }
+
+  es.addEventListener('snapshot', handleSnapshot as EventListener)
+  es.onopen = () => {
+    opts.onOpen?.()
+  }
+  es.onerror = () => {
+    opts.onError?.()
+  }
+
+  return () => {
+    es.removeEventListener('snapshot', handleSnapshot as EventListener)
+    es.close()
+  }
+}
