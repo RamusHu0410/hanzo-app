@@ -11,6 +11,7 @@ import {
   CalendarClock,
   Cpu,
   FlaskConical,
+  Gauge,
   Lightbulb,
   Server,
   ShieldAlert,
@@ -20,17 +21,21 @@ import { CatalogAppIcon } from '../CatalogAppIcon'
 import { ResearchBriefingPanels } from './ResearchBriefingPanels'
 import {
   classifyVerdict,
+  servingBest,
+  servingMatrix,
   verdictLabel,
   type ExperimentRecord,
   type LinkedMachine,
   type OpportunityItem,
   type ResearchSummaryData,
   type ScienceTab,
+  type ServingPoint,
 } from './types'
 
 export function OverviewTab({
   summary,
   experiments,
+  serving,
   opportunities,
   machines,
   onNavigateTab,
@@ -39,14 +44,17 @@ export function OverviewTab({
 }: {
   summary: ResearchSummaryData
   experiments: readonly ExperimentRecord[]
+  serving: readonly ServingPoint[]
   opportunities: readonly OpportunityItem[]
   machines: readonly LinkedMachine[]
   onNavigateTab: (tab: ScienceTab) => void
   onInspectExperiment: (exp: ExperimentRecord) => void
   onLaunchOpportunity: (op: OpportunityItem) => void
 }) {
-  const { t } = useI18n()
+  const { t, format } = useI18n()
 
+  const matrix = servingMatrix(serving)
+  const best = servingBest(matrix)
   const qualifiedDiscoveries = experiments.filter((e) => classifyVerdict(e) === 'proven').slice(0, 5)
   const promisingLeads = experiments.filter((e) => classifyVerdict(e) === 'promising_inconclusive').slice(0, 5)
   const refutedFindings = experiments.filter((e) => classifyVerdict(e) === 'refuted').slice(0, 5)
@@ -180,6 +188,18 @@ export function OverviewTab({
           `${summary.onlineMachines}/${machines.length} machines online · ${summary.totalGpus} GPUs · ${summary.totalGpuHours}h`,
           <Cpu size={14} aria-hidden />,
           () => onNavigateTab('machines'),
+        )}
+        {metricCard(
+          'metric-serving',
+          t('Serving tok/s'),
+          best.length > 0
+            ? best.map((b) => `${b.host} ${format.number(b.decode, { maximumFractionDigits: 0 })}`).join(' · ')
+            : '—',
+          best.length > 0
+            ? t('{model} · best single-stream decode per host', { model: matrix.model })
+            : t('No serving readings yet'),
+          <Gauge size={14} aria-hidden />,
+          () => onNavigateTab('serving'),
         )}
       </XStack>
 

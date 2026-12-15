@@ -15,6 +15,7 @@ import {
   listExperiments,
   listLinkedMachines,
   listOpportunities,
+  listRuns,
   listSchedules,
   pauseSchedule,
   probeHanzodState,
@@ -32,6 +33,10 @@ import {
   resolveTaskQueue,
   SCIENCE_TABS,
   sciencePath,
+  servingBest,
+  servingMatrix,
+  servingPoints,
+  servingTrend,
   sha256HexBytes,
 } from './types'
 
@@ -62,14 +67,15 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     globalThis.fetch = originalFetch
   })
 
-  test('registers /science and all 6 sub-routes (including /science/evolution/:appId) cleanly across Web & Desktop', () => {
+  test('registers /science and all 7 sub-routes (including /science/evolution/:appId) cleanly across Web & Desktop', () => {
     expect(SCIENCE).toBe('/science')
-    expect(SCIENCE_TABS).toEqual(['overview', 'studies', 'autonomy', 'machines', 'schedules', 'evolution'])
+    expect(SCIENCE_TABS).toEqual(['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'])
     expect(wordmark('research')).toBe('Science')
 
     expect(science()).toBe('/science')
     expect(science('overview')).toBe('/science')
     expect(science('studies')).toBe('/science/studies')
+    expect(science('serving')).toBe('/science/serving')
     expect(science('autonomy')).toBe('/science/autonomy')
     expect(science('machines')).toBe('/science/machines')
     expect(science('schedules')).toBe('/science/schedules')
@@ -80,18 +86,22 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(place('/science/studies')).toEqual({ mode: 'research', tab: 'studies' })
     expect(place('/science/experiments')).toEqual({ mode: 'research', tab: 'studies' })
     expect(place('/research/experiments')).toEqual({ mode: 'research', tab: 'studies' })
+    expect(place('/science/serving')).toEqual({ mode: 'research', tab: 'serving' })
     expect(place('/science/autonomy')).toEqual({ mode: 'research', tab: 'autonomy' })
     expect(place('/science/machines')).toEqual({ mode: 'research', tab: 'machines' })
     expect(place('/science/schedules')).toEqual({ mode: 'research', tab: 'schedules' })
     expect(place('/science/evolution')).toEqual({ mode: 'research', tab: 'evolution' })
     expect(place('/science/evolution/docs')).toEqual({ mode: 'research', tab: 'evolution' })
     expect(page('/science/studies')).toBe('/science/studies')
+    expect(page('/science/serving')).toBe('/science/serving')
     expect(page('/science/evolution/docs')).toBe('/science/evolution')
 
     expect(parseScienceTab('/science')).toBe('overview')
     expect(parseScienceTab('/science/studies')).toBe('studies')
     expect(parseScienceTab('/science/experiments')).toBe('studies')
     expect(parseScienceTab('/science', '?tab=experiments')).toBe('studies')
+    expect(parseScienceTab('/science/serving')).toBe('serving')
+    expect(parseScienceTab('/science', '?tab=serving')).toBe('serving')
     expect(parseScienceTab('/science/autonomy')).toBe('autonomy')
     expect(parseScienceTab('/science/machines')).toBe('machines')
     expect(parseScienceTab('/science/schedules')).toBe('schedules')
@@ -105,6 +115,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(nav[0]?.links.slice(1).map((l) => l.label)).toEqual([
       'Overview',
       'Studies',
+      'Serving',
       'Autonomy',
       'Machines',
       'Schedules',
@@ -240,6 +251,142 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(summary.refutedCount).toBe(1)
     expect(summary.totalCostUsd).toBe(7.5)
     expect(summary.totalGpuHours).toBe(1)
+  })
+
+  test('reads the serving benchmark into a host × format matrix, best c1 per host, and a per-id trend', async () => {
+    const row = (
+      subject: string,
+      c: number,
+      value: number,
+      meta: Record<string, unknown> = {},
+      extra: Record<string, unknown> = {},
+    ) => {
+      const [model, host, format] = subject.split('/')
+      return {
+        id: `benchmark:${subject}:serve-c${c}`,
+        kind: 'benchmark',
+        subject,
+        task: `serve-c${c}`,
+        metric: 'tok/s',
+        value,
+        n: 5,
+        ts: 1797000000,
+        tags: [model, 'serve', format, host],
+        meta: { host, format, model, backend: host === 'dgx' ? 'cuda' : 'rocm', concurrency: c, ...meta },
+        ...extra,
+      }
+    }
+    const quiet = { gpu_busy_pct: 2, gpu_mem_used_gb: 18.5, mem_avail_gb: 96, load1: 0.4 }
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            row('zen7/evo/q4_k_m', 1, 43.2, { aggregate_tok_s: 43.2, ttft_s: 0.21, prefill_tok_s: 812, ci95: [42.8, 43.6], quiet }),
+            row('zen7/evo/q4_k_m', 4, 31.0, { aggregate_tok_s: 124, ttft_s: 0.3, quiet }),
+            // concurrency read from the task when meta does not carry it; meta may arrive as a JSON string
+            { ...row('zen7/evo/q4_k_m', 8, 22.5), meta: JSON.stringify({ host: 'evo', format: 'q4_k_m', model: 'zen7', quiet: { gpu_busy_pct: null, load1: null } }) },
+            row('zen7/evo/q8_0', 1, 38.1, { quiet }),
+            row('zen7/dgx/q4_k_m', 1, 30.6, { quiet: { ...quiet, gpu_busy_pct: 42 } }),
+            row('zen7/dgx/nvfp4', 1, 31.4, { quiet: { ...quiet, load1: 9.5 } }),
+            row('zen5/evo/q4_k_m', 1, 99, { quiet }),
+            row('zen7/van/q4_k_m', 1, 77, { quiet }, { revision: 'retracted' }),
+            { ...row('zen7/evo/q4_k_m', 1, 12), id: 'benchmark:zen7/evo/q4_k_m:decode', tags: ['zen7', 'decode'] },
+            { ...row('zen7/evo/q4_k_m', 1, 12), kind: 'kernel-perf' },
+          ],
+        }),
+        { status: 200 },
+      ),
+    ) as typeof fetch
+
+    const points = servingPoints(await listExperiments({ includeHistoricalRetracted: true }))
+    expect(points).toHaveLength(7)
+
+    const m = servingMatrix(points)
+    expect(m.models).toEqual(['zen7', 'zen5'])
+    expect(m.model).toBe('zen7')
+    expect(m.hosts).toEqual(['dgx', 'evo'])
+    expect(m.formats).toEqual(['nvfp4', 'q4_k_m', 'q8_0'])
+    expect(m.cells['evo/q4_k_m']?.map((p) => p.concurrency)).toEqual([1, 4, 8])
+    expect(m.cells['dgx/q8_0']).toBeUndefined()
+
+    const c1 = m.cells['evo/q4_k_m']![0]!
+    expect(c1).toMatchObject({
+      id: 'benchmark:zen7/evo/q4_k_m:serve-c1',
+      backend: 'rocm',
+      decode: 43.2,
+      aggregate: 43.2,
+      ttft: 0.21,
+      prefill: 812,
+      ci95: [42.8, 43.6],
+      n: 5,
+      noisy: false,
+    })
+    expect(m.cells['evo/q4_k_m']![2]).toMatchObject({ decode: 22.5, aggregate: null, ttft: null, ci95: null, noisy: false })
+    expect(m.cells['dgx/q4_k_m']![0]!.noisy).toBe(true)
+    expect(m.cells['dgx/nvfp4']![0]!.noisy).toBe(true)
+
+    expect(servingBest(m)).toEqual([
+      { host: 'evo', decode: 43.2 },
+      { host: 'dgx', decode: 31.4 },
+    ])
+    expect(servingMatrix(points, 'zen5').hosts).toEqual(['evo'])
+    expect(servingBest(servingMatrix([]))).toEqual([])
+
+    const version = (seq: number, ts: number, value: number, extra: Record<string, unknown> = {}) => ({
+      seq,
+      received_at: ts,
+      ts,
+      content_hash: `h${seq}`,
+      revision: 'original',
+      status: 'complete',
+      canonical: true,
+      value,
+      n: 5,
+      git_sha: 'feedfacecafe',
+      meta: { quiet, harness_sha: `harness${seq}` },
+      ...extra,
+    })
+    const nights = servingTrend([
+      version(3, 1797086400, 43.2),
+      version(1, 1796913600, 40),
+      version(2, 1797000000, 41.5, { meta: { quiet: { gpu_busy_pct: 55 } } }),
+      version(4, 1797086500, 0, { status: 'planning' }),
+      version(5, 1797086600, 50, { revision: 'retracted' }),
+    ])
+    expect(nights.map((n) => n.seq)).toEqual([1, 2, 3])
+    expect(nights.map((n) => n.delta === null ? null : Number(n.delta.toFixed(1)))).toEqual([null, 1.5, 1.7])
+    expect(nights.map((n) => n.noisy)).toEqual([false, true, false])
+    expect(nights.map((n) => n.sha)).toEqual(['harness1', 'feedfacecafe', 'harness3'])
+  })
+
+  test('pages GET /v1/research/runs at limit=200 by its next cursor, and stops after 5 pages', async () => {
+    const urls: string[] = []
+    let pages = 3
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      urls.push(url)
+      const at = urls.length
+      return new Response(
+        JSON.stringify({
+          data: [{ id: `run-${at}a`, benchmark: 'serve' }, { id: `run-${at}b`, benchmark: 'serve' }],
+          ...(at < pages ? { next: `cur${at}` } : {}),
+        }),
+        { status: 200 },
+      )
+    }) as typeof fetch
+
+    const runs = await listRuns({ benchmark: 'serve' })
+    expect(runs.map((r) => r.id)).toEqual(['run-1a', 'run-1b', 'run-2a', 'run-2b', 'run-3a', 'run-3b'])
+    expect(urls).toEqual([
+      'https://api.hanzo.ai/v1/research/runs?benchmark=serve&limit=200',
+      'https://api.hanzo.ai/v1/research/runs?benchmark=serve&limit=200&cursor=cur1',
+      'https://api.hanzo.ai/v1/research/runs?benchmark=serve&limit=200&cursor=cur2',
+    ])
+
+    urls.length = 0
+    pages = Infinity
+    expect(await listRuns()).toHaveLength(10)
+    expect(urls).toHaveLength(5)
   })
 
   test('generates separate ci.hanzo.ai and cd.hanzo.ai provenance links (never cicd.hanzo.ai)', () => {

@@ -67,7 +67,7 @@ import type { Recent } from './recent'
 import { empty } from './open'
 import { useSpan } from './span'
 import { useDevMode } from './lib/dev-mode'
-import { ACTIVITY, app, BETA, BRIEFING, cyber, CYBER_SUBROUTES, design, flow, HOME, hosted, INBOX, inbox, learn, mail, SCHEDULE, science, studio, talk, TERMINALS, type Place } from './lib/host'
+import { ACTIVITY, app, BETA, BRIEFING, cyber, CYBER_SUBROUTES, design, flow, HOME, hosted, INBOX, inbox, learn, mail, SCHEDULE, science, SCIENCE_SUBROUTES, studio, talk, TERMINALS, type Place } from './lib/host'
 import { enter, LOGIN, signUp } from './lib/destination'
 import { HOSTED_APPS } from './lib/hosted'
 import { pick } from './lib/session'
@@ -151,9 +151,7 @@ function resolvePlaceHref(id: string, mode: Place['mode']): string | null {
   }
   if (mode === 'research') {
     if (id === NEW) return science('autonomy')
-    if (id === 'overview' || id === 'studies' || id === 'autonomy' || id === 'machines' || id === 'schedules') {
-      return science(id)
-    }
+    if ((SCIENCE_SUBROUTES as readonly string[]).includes(id)) return science(id)
     return null
   }
   if (mode === 'cyber') {

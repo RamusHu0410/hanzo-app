@@ -501,6 +501,28 @@ export async function listBenchmarks(project?: string, signal?: AbortSignal): Pr
   })
 }
 
+/** `GET /v1/research/runs` serves pages of at most 200; a listing reads up to 5 of them (1000 runs). */
+const RUNS_PAGE = 200
+const RUNS_PAGES = 5
+
+async function listCloudRuns(
+  query: Record<string, string | undefined>,
+  signal?: AbortSignal,
+): Promise<unknown[]> {
+  const rows: unknown[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < RUNS_PAGES; page++) {
+    const out = await requestScienceJson<{ data?: unknown[]; next?: unknown }>('/v1/research/runs', {
+      query: { ...query, limit: RUNS_PAGE, cursor },
+      signal,
+    })
+    rows.push(...asArr(out.data))
+    cursor = asStr(out.next) || undefined
+    if (!cursor) break
+  }
+  return rows
+}
+
 export async function listRuns(
   params: {
     study?: string
@@ -512,21 +534,21 @@ export async function listRuns(
     signal?: AbortSignal
   } = {},
 ): Promise<RunRecord[]> {
-  const [cloudOut, localRuns] = await Promise.all([
-    requestScienceJson<{ data?: unknown[] }>('/v1/research/runs', {
-      query: {
+  const [cloudRows, localRuns] = await Promise.all([
+    listCloudRuns(
+      {
         study: params.study,
         benchmark: params.benchmark,
         completion: params.completion,
         project: params.project,
       },
-      signal: params.signal,
-    }).catch(() => ({ data: [] })),
+      params.signal,
+    ).catch(() => [] as unknown[]),
     params.includeLocalHanzod ? listLocalHanzodRuns(params.localOrigin) : Promise.resolve([]),
   ])
 
   const byId = new Map<string, RunRecord>()
-  for (const raw of asArr(cloudOut.data)) {
+  for (const raw of cloudRows) {
     const r = asObj(raw)
     const id = asStr(r.id)
     if (!id) continue
