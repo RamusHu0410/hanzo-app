@@ -50,7 +50,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     globalThis.fetch = originalFetch
   })
 
-  test('renders exact header, 5 tabs, strict proven vs promising vs refuted separation, run compare, SHA-256 verification, and Desktop hanzod reconnect recovery', async () => {
+  test('renders exact header, 7 tabs, strict proven vs promising vs refuted separation, run compare, SHA-256 verification, and Desktop hanzod reconnect recovery', async () => {
     const reportBytes = new TextEncoder().encode(JSON.stringify({ tok_s: 312.4, kernel: 'flash_decode_v3' }))
     const reportSha = await sha256HexBytes(reportBytes)
 
@@ -285,7 +285,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) =>
       el.textContent?.replace(/[0-9]+$/, '').trim(),
     )
-    expect(tabLabels).toEqual(['Overview', 'Studies', 'Autonomy', 'Machines', 'Schedules', 'Evolution'])
+    expect(tabLabels).toEqual(['Overview', 'Studies', 'Serving', 'Autonomy', 'Machines', 'Schedules', 'Evolution'])
 
     // Verify strict epistemic counts on Overview
     expect(document.querySelector('[data-slot="metric-qualified-wins"]')?.textContent).toContain('1')
@@ -361,6 +361,111 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     expect(document.querySelector('[data-slot="evolution-empty-evidence"]')?.textContent).toContain(
       'No recorded evolution runs yet',
     )
+  })
+
+  test('serving tab draws host × format from the serve benchmark, marks noisy readings, and reads a trend only when a reading is picked', async () => {
+    const quiet = { gpu_busy_pct: 2, gpu_mem_used_gb: 18.5, mem_avail_gb: 96, load1: 0.4 }
+    const row = (subject: string, c: number, value: number, meta: Record<string, unknown> = {}) => {
+      const [model, host, format] = subject.split('/')
+      return {
+        id: `benchmark:${subject}:serve-c${c}`,
+        kind: 'benchmark',
+        subject,
+        task: `serve-c${c}`,
+        metric: 'tok/s',
+        value,
+        n: 5,
+        ts: 1797000000,
+        tags: [model, 'serve', format, host],
+        meta: { host, format, model, backend: host === 'dgx' ? 'cuda' : 'rocm', concurrency: c, quiet, ...meta },
+      }
+    }
+    const versionReads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/research/experiments') && url.includes('versions')) {
+        versionReads.push(url)
+        return new Response(
+          JSON.stringify({
+            versions: [
+              { seq: 1, ts: 1796913600, status: 'complete', revision: 'original', value: 29.8, n: 5, meta: { quiet } },
+              { seq: 2, ts: 1797000000, status: 'complete', revision: 'original', value: 30.6, n: 5, meta: { quiet: { ...quiet, gpu_busy_pct: 42 } } },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/v1/research/experiments')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              row('zen7/evo/q4_k_m', 1, 43.2, { aggregate_tok_s: 43.2, ttft_s: 0.21 }),
+              row('zen7/evo/q4_k_m', 4, 31.0, { aggregate_tok_s: 124, ttft_s: 0.3 }),
+              row('zen7/evo/q8_0', 1, 38.1),
+              row('zen7/dgx/q4_k_m', 1, 30.6, { quiet: { ...quiet, gpu_busy_pct: 42 } }),
+              row('zen7/dgx/nvfp4', 1, 31.4),
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    }) as typeof fetch
+
+    const onNavigate = (to: string) => {
+      state.path = to
+      state.pushed.push(to)
+    }
+
+    // Overview: one tile, best single-stream decode per host, opens the serving tab
+    at = await mount()
+    await at.draw(createElement(Science, { desktopHint: false, onNavigate }))
+    await new Promise((r) => setTimeout(r, 120))
+    const tile = document.querySelector('[data-slot="metric-serving"]')
+    expect(tile?.textContent).toContain('evo 43 · dgx 31')
+    expect(tile?.textContent).toContain('zen7')
+    await tap(tile!)
+    expect(state.path).toBe('/science/serving')
+    await at.draw(createElement(Science, { desktopHint: false, onNavigate }))
+
+    expect(document.querySelector('[data-slot="science-tab-serving"]')?.textContent).toContain('5')
+    const matrix = document.querySelector('[data-slot="serving-matrix"]')
+    expect(matrix).not.toBeNull()
+    expect(matrix?.textContent).toContain('nvfp4')
+    expect(matrix?.textContent).toContain('q4_k_m')
+    expect(matrix?.textContent).toContain('q8_0')
+    expect([...document.querySelectorAll('[data-slot^="serving-row-"]')].map((el) => el.getAttribute('data-slot'))).toEqual([
+      'serving-row-dgx',
+      'serving-row-evo',
+    ])
+
+    const evoQ4 = document.querySelector('[data-slot="serving-cell-evo/q4_k_m"]')?.textContent ?? ''
+    expect(evoQ4).toContain('c1')
+    expect(evoQ4).toContain('43.2')
+    expect(evoQ4).toContain('c4')
+    expect(evoQ4).toContain('31.0')
+    expect(evoQ4).toContain('agg 124.0')
+    expect(evoQ4).toContain('ttft 0.30s')
+    expect(evoQ4).not.toContain('noisy')
+    expect(document.querySelector('[data-slot="serving-cell-dgx/q8_0"]')?.textContent).toBe('—')
+
+    const noisy = document.querySelector('[data-slot="serving-point-benchmark:zen7/dgx/q4_k_m:serve-c1"]')
+    expect(noisy?.textContent).toContain('noisy')
+
+    // No trend is read until a reading is picked
+    expect(versionReads).toEqual([])
+    expect(document.querySelector('[data-slot="serving-trend"]')?.textContent).toContain('Select a reading')
+
+    await tap(noisy!)
+    await new Promise((r) => setTimeout(r, 120))
+    expect(versionReads).toHaveLength(1)
+    expect(versionReads[0]).toContain(encodeURIComponent('benchmark:zen7/dgx/q4_k_m:serve-c1'))
+    expect(document.querySelector('[data-slot="serving-quiet"]')?.textContent).toContain('gpu_busy_pct 42')
+    expect(document.querySelector('[data-slot="serving-night-1"]')?.textContent).toContain('29.8')
+    const second = document.querySelector('[data-slot="serving-night-2"]')?.textContent ?? ''
+    expect(second).toContain('30.6')
+    expect(second).toContain('+0.8')
+    expect(second).toContain('noisy')
   })
 
   test('renders executive 2x2 KPI briefing, before/after comparison bars, canonical ledger table, and release gates from live /v1/research records', async () => {

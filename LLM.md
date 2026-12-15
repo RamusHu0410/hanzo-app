@@ -419,6 +419,24 @@ hanzo.ai/login, which finishes it and returns the code to the host's callback.
 `guest()`: hanzo.app, `*.hanzo.app` and hanzo.chat sign nobody in and hand off to
 the same address on hanzo.ai.
 
+## Science
+
+`/science[/<tab>]` (`src/science`). The tabs are `SCIENCE_TABS` (types.ts) and
+`SCIENCE_SUBROUTES` (lib/host.ts), the same list in the same order; `place`,
+`parseScienceTab` and the sidebar read membership from them, never a literal list.
+Science.tsx loads the ledger once and hands each tab its slice.
+
+- **Serving** draws the nightly serving benchmark (engine `scripts/bench_serve.py`):
+  experiments of kind `benchmark` tagged `serve`, id
+  `benchmark:<model>/<host>/<format>:serve-c<N>`, value = decode tok/s per stream,
+  `meta` carrying `aggregate_tok_s`, `ttft_s`, `prefill_tok_s`, `ci95` and `quiet`.
+  `servingPoints` → `servingMatrix` (host × format, one model) → `servingBest`
+  (the Overview tile) are pure (types.ts). A reading is `noisy` when
+  `quiet.gpu_busy_pct > 10` or `quiet.load1 > 8`. Its trend over nights is the
+  id's versions (`listExperimentVersions`), read only when a reading is picked.
+- `listRuns` pages `GET /v1/research/runs` at `limit=200` by its `next` cursor, at
+  most 5 pages (1000 runs).
+
 ## The accounts signed in on this browser
 
 IAM holds one session per person in its cookie and lists them (`GET

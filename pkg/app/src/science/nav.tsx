@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarClock,
   FlaskConical,
+  Gauge,
   GitBranch,
   LayoutDashboard,
   Server,
@@ -42,6 +43,13 @@ export function scienceNav(
           active: activeTab === 'studies',
           icon: <BookOpen size={16} aria-hidden />,
           onPress: () => move(sciencePath('studies')),
+        },
+        {
+          id: 'serving',
+          label: t('Serving'),
+          active: activeTab === 'serving',
+          icon: <Gauge size={16} aria-hidden />,
+          onPress: () => move(sciencePath('serving')),
         },
         {
           id: 'autonomy',

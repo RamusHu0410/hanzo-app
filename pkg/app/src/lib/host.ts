@@ -159,7 +159,7 @@ export const cyber = (at?: string): string => {
   return !clean || clean === 'overview' ? CYBER : `${CYBER}/${clean}`
 }
 
-export const SCIENCE_SUBROUTES = ['overview', 'studies', 'autonomy', 'machines', 'schedules', 'evolution'] as const
+export const SCIENCE_SUBROUTES = ['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
 export type ScienceSubroute = (typeof SCIENCE_SUBROUTES)[number]
 
 /** Science at `/science` (`overview`) or `/science/<tab>`. */
@@ -322,8 +322,8 @@ export function place(pathname: string): Place | null {
         : ''
     const sub = rest.split('/')[0]?.toLowerCase() ?? ''
     if (sub === 'experiments') return { mode: 'research', tab: 'studies' }
-    if (sub === 'studies' || sub === 'autonomy' || sub === 'machines' || sub === 'schedules' || sub === 'evolution' || sub === 'overview') {
-      return sub === 'overview' ? { mode: 'research' } : { mode: 'research', tab: sub }
+    if ((SCIENCE_SUBROUTES as readonly string[]).includes(sub)) {
+      return sub === 'overview' ? { mode: 'research' } : { mode: 'research', tab: sub as ScienceSubroute }
     }
     return { mode: 'research' }
   }

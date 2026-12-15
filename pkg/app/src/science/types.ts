@@ -3,12 +3,13 @@
  * canonical JSON helpers for Hanzo Science (`/science`).
  */
 
-export const SCIENCE_TABS = ['overview', 'studies', 'autonomy', 'machines', 'schedules', 'evolution'] as const
+export const SCIENCE_TABS = ['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
 export type ScienceTab = (typeof SCIENCE_TABS)[number]
 
 export const SCIENCE_TAB_LABELS: Readonly<Record<ScienceTab, string>> = {
   overview: 'Overview',
   studies: 'Studies',
+  serving: 'Serving',
   autonomy: 'Autonomy',
   machines: 'Machines',
   schedules: 'Schedules',
@@ -24,32 +25,18 @@ export function parseScienceTab(pathname: string, search = ''): ScienceTab {
       : ''
   const seg = rest.split('/')[0]?.trim().toLowerCase() ?? ''
   if (seg === 'experiments') return 'studies'
-  if (
-    seg === 'studies' ||
-    seg === 'autonomy' ||
-    seg === 'machines' ||
-    seg === 'schedules' ||
-    seg === 'evolution' ||
-    seg === 'overview'
-  ) {
-    return seg
-  }
+  if (isScienceTab(seg)) return seg
   if (search) {
     const qs = search.startsWith('?') ? search.slice(1) : search
-    const tabParam = new URLSearchParams(qs).get('tab')?.trim().toLowerCase()
+    const tabParam = new URLSearchParams(qs).get('tab')?.trim().toLowerCase() ?? ''
     if (tabParam === 'experiments') return 'studies'
-    if (
-      tabParam === 'studies' ||
-      tabParam === 'autonomy' ||
-      tabParam === 'machines' ||
-      tabParam === 'schedules' ||
-      tabParam === 'evolution' ||
-      tabParam === 'overview'
-    ) {
-      return tabParam
-    }
+    if (isScienceTab(tabParam)) return tabParam
   }
   return 'overview'
+}
+
+function isScienceTab(seg: string): seg is ScienceTab {
+  return (SCIENCE_TABS as readonly string[]).includes(seg)
 }
 
 export function parseScienceEvolutionAppId(pathname: string): string | null {
@@ -673,6 +660,156 @@ export function inferOpportunityAxis(text: string): OpportunityAxis {
   if (/(context|seq_len|kv|prefill|decode|128k|32k|8k|rope|attention)/.test(s)) return 'context_len'
   if (/(gb10|sm_121|gfx1151|rocm|cuda|metal|vulkan|dgx|evo|tensor|warp|wave)/.test(s)) return 'gpu_arch'
   return 'workload'
+}
+
+/**
+ * The nightly serving benchmark (engine `scripts/bench_serve.py`): one experiment
+ * per model × host × format × concurrency, id
+ * `benchmark:<model>/<host>/<format>:serve-c<N>`, kind `benchmark`, tag `serve`,
+ * value = decode tok/s per stream (mean over `n` reps).
+ */
+export interface ServingQuiet {
+  gpu_busy_pct: number | null
+  gpu_mem_used_gb: number | null
+  mem_avail_gb: number | null
+  load1: number | null
+}
+
+export interface ServingPoint {
+  id: string
+  model: string
+  host: string
+  format: string
+  backend: string
+  concurrency: number
+  /** Decode tok/s per stream. */
+  decode: number
+  aggregate: number | null
+  ttft: number | null
+  prefill: number | null
+  ci95: [number, number] | null
+  n: number
+  quiet: ServingQuiet
+  noisy: boolean
+  ts: number
+}
+
+export interface ServingMatrix {
+  /** Every model measured, most points first; the matrix shows `model`. */
+  models: string[]
+  model: string
+  hosts: string[]
+  formats: string[]
+  /** `model`'s points keyed `<host>/<format>`, ascending by concurrency. */
+  cells: Record<string, ServingPoint[]>
+}
+
+export interface ServingNight {
+  seq: number
+  ts: number
+  decode: number
+  n: number
+  /** Change in decode tok/s from the night before; null on the first. */
+  delta: number | null
+  noisy: boolean
+  sha: string
+}
+
+const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+export function servingQuiet(meta: ExperimentMeta | undefined): ServingQuiet {
+  const q = (meta?.quiet ?? {}) as Record<string, unknown>
+  return {
+    gpu_busy_pct: finite(q.gpu_busy_pct),
+    gpu_mem_used_gb: finite(q.gpu_mem_used_gb),
+    mem_avail_gb: finite(q.mem_avail_gb),
+    load1: finite(q.load1),
+  }
+}
+
+/** A box that was not quiet while measured: GPU more than 10% busy or load1 above 8. */
+export function servingNoisy(q: ServingQuiet): boolean {
+  return (q.gpu_busy_pct ?? 0) > 10 || (q.load1 ?? 0) > 8
+}
+
+/** The serving readings among experiments: kind `benchmark` tagged `serve`, retracted and historical rows left out. */
+export function servingPoints(experiments: readonly ExperimentRecord[]): ServingPoint[] {
+  const out: ServingPoint[] = []
+  for (const e of experiments) {
+    if (e.kind !== 'benchmark' || !e.tags?.includes('serve')) continue
+    if (e.revision === 'retracted' || !e.canonical || e.meta?.historical) continue
+    const meta = e.meta ?? {}
+    const [model = '', host = '', format = ''] = e.subject.split('/')
+    const concurrency = finite(meta.concurrency) ?? Number(/^serve-c(\d+)$/.exec(e.task)?.[1])
+    if (!Number.isFinite(concurrency)) continue
+    const ci = Array.isArray(meta.ci95) ? meta.ci95.map(finite) : []
+    const quiet = servingQuiet(meta)
+    out.push({
+      id: e.id,
+      model: text(meta.model) || model,
+      host: text(meta.host) || host,
+      format: text(meta.format) || format,
+      backend: text(meta.backend),
+      concurrency,
+      decode: e.value,
+      aggregate: finite(meta.aggregate_tok_s),
+      ttft: finite(meta.ttft_s),
+      prefill: finite(meta.prefill_tok_s),
+      ci95: ci.length === 2 && ci[0] !== null && ci[1] !== null ? [ci[0], ci[1]] : null,
+      n: e.n,
+      quiet,
+      noisy: servingNoisy(quiet),
+      ts: e.ts,
+    })
+  }
+  return out
+}
+
+/** Host × format for one model (the asked one, else the one with most points). */
+export function servingMatrix(points: readonly ServingPoint[], model?: string): ServingMatrix {
+  const count = new Map<string, number>()
+  for (const p of points) count.set(p.model, (count.get(p.model) ?? 0) + 1)
+  const models = [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b))
+  const pick = model && count.has(model) ? model : (models[0] ?? '')
+  const hosts = new Set<string>()
+  const formats = new Set<string>()
+  const cells: Record<string, ServingPoint[]> = {}
+  for (const p of points) {
+    if (p.model !== pick) continue
+    hosts.add(p.host)
+    formats.add(p.format)
+    ;(cells[`${p.host}/${p.format}`] ??= []).push(p)
+  }
+  for (const list of Object.values(cells)) list.sort((a, b) => a.concurrency - b.concurrency)
+  return { models, model: pick, hosts: [...hosts].sort(), formats: [...formats].sort(), cells }
+}
+
+/** Each host's best single-stream (c1) decode tok/s across formats, fastest first. */
+export function servingBest(matrix: ServingMatrix): { host: string; decode: number }[] {
+  const best = new Map<string, number>()
+  for (const list of Object.values(matrix.cells)) {
+    for (const p of list) {
+      if (p.concurrency === 1 && p.decode > (best.get(p.host) ?? -Infinity)) best.set(p.host, p.decode)
+    }
+  }
+  return [...best].map(([host, decode]) => ({ host, decode })).sort((a, b) => b.decode - a.decode)
+}
+
+/** One entry per completed version of a serving id, oldest first. */
+export function servingTrend(versions: readonly ExperimentVersionRecord[]): ServingNight[] {
+  const kept = versions
+    .filter((v) => v.status === 'complete' && v.revision !== 'retracted')
+    .sort((a, b) => a.ts - b.ts || a.seq - b.seq)
+  return kept.map((v, i) => ({
+    seq: v.seq,
+    ts: v.ts,
+    decode: v.value,
+    n: v.n,
+    delta: i > 0 ? v.value - kept[i - 1]!.value : null,
+    noisy: servingNoisy(servingQuiet(v.meta)),
+    sha: text(v.meta?.harness_sha) || v.git_sha,
+  }))
 }
 
 /**

@@ -43,6 +43,7 @@ import { EvolutionTab } from './EvolutionTab'
 import { MachinesTab } from './MachinesTab'
 import { OverviewTab } from './OverviewTab'
 import { SchedulesTab } from './SchedulesTab'
+import { ServingTab } from './ServingTab'
 import { StudiesTab } from './StudiesTab'
 import {
   parseScienceEvolutionAppId,
@@ -50,6 +51,7 @@ import {
   SCIENCE_TAB_LABELS,
   SCIENCE_TABS,
   sciencePath,
+  servingPoints,
   type BenchmarkRecord,
   type CloudLeaseInfo,
   type ExperimentRecord,
@@ -125,7 +127,7 @@ export function Science({
     [navigateTo],
   )
 
-  // Persistent state across all 5 tabs (preserved across hanzod restarts & tab switches)
+  // Persistent state across every tab (preserved across hanzod restarts & tab switches)
   const [initialLoading, setInitialLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -151,6 +153,7 @@ export function Science({
   const [activities, setActivities] = useState<WorkflowActivity[]>([])
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([])
   const [summary, setSummary] = useState<ResearchSummaryData>(EMPTY_SUMMARY)
+  const serving = useMemo(() => servingPoints(experiments), [experiments])
 
   // Cross-tab handoffs (Overview -> Studies Evidence Drawer, Overview -> Autonomy Composer)
   const [inspectExp, setInspectExp] = useState<ExperimentRecord | null>(null)
@@ -353,6 +356,8 @@ export function Science({
         return undefined
       case 'studies':
         return experiments.length || studies.length || undefined
+      case 'serving':
+        return serving.length || undefined
       case 'autonomy':
         return opportunities.length || undefined
       case 'machines':
@@ -551,7 +556,7 @@ export function Science({
         </XStack>
       ) : null}
 
-      {/* Exact 5-Tab Navigation Order: Overview · Studies · Autonomy · Machines · Schedules */}
+      {/* Tab order is SCIENCE_TABS */}
       <XStack
         data-slot="science-tabs"
         role="tablist"
@@ -618,6 +623,7 @@ export function Science({
         <OverviewTab
           summary={summary}
           experiments={experiments}
+          serving={serving}
           opportunities={opportunities}
           machines={machines}
           onNavigateTab={navigateTab}
@@ -642,6 +648,8 @@ export function Science({
           onClearInitialExperiment={() => setInspectExp(null)}
         />
       ) : null}
+
+      {!initialLoading && activeTab === 'serving' ? <ServingTab points={serving} /> : null}
 
       {!initialLoading && activeTab === 'autonomy' ? (
         <AutonomyTab
