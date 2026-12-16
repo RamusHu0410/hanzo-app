@@ -43,6 +43,7 @@ import { BAD } from './lib/mix'
 import { useDevMode } from './lib/dev-mode'
 import { usePromptPlus } from './lib/promptPlus'
 import { pulseGreeting, usePulseData, type CounterValue } from './lib/pulse'
+import { FleetInfraPanel } from './pulse/FleetInfraPanel'
 import { InboxCardView } from './pulse/InboxCardView'
 
 function HomeCard({
@@ -528,6 +529,9 @@ export function Home({ ask, onNavigate }: HomeProps) {
             </YStack>
           )}
         </YStack>
+
+        {/* Consolidated Agentic Team & Infrastructure Overview */}
+        <FleetInfraPanel onNavigate={navigate} />
 
         {/* Lower-level destinations (`Where is work happening?`) */}
         <YStack data-slot="home-destinations" gap="$2">
