@@ -1,6 +1,6 @@
 {
   "name": "@hanzo/machines",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Hanzo's linked machines and AI providers: the one view of every machine a person linked, the provider picker, the cloud client and the availability rule.",
   "type": "module",
   "main": "./dist/index.js",
