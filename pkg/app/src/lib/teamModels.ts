@@ -4,7 +4,7 @@
  * Fetches (single-flight, signed-in only, degrading cleanly on 404/legacy backends):
  * - GET /v1/devices?scope=team       (linked personal + team-shared devices & local AI models)
  * - GET /v1/ai/connections           (org-connected third-party AI providers)
- * - GET /v1/machines/accounts?scope=team (team-shared KMS keys)
+ * - GET /v1/devices/accounts?scope=team (team-shared KMS keys)
  * - GET /v1/billing/link             (linked paid Hanzo plan)
  */
 
@@ -253,7 +253,7 @@ export function synthesizeDeviceModels(devices: readonly TeamDevice[]): Model[] 
 
 /**
  * Extract normalized connected provider identifiers from `/v1/ai/connections`
- * and `/v1/machines/accounts?scope=team` (KMS keys owned or shared with team).
+ * and `/v1/devices/accounts?scope=team` (KMS keys owned or shared with team).
  */
 export function extractConnectedProviders(
   connectionsPayload: unknown,
@@ -393,13 +393,13 @@ export async function fetchTeamAiSnapshot(opts: {
 
   const run = (async (): Promise<TeamAiSnapshot> => {
     const [devicesRes, connectionsRes, accountsRes, billingRes] = await Promise.all([
-      readJsonOrNull<{ devices?: TeamDevice[]; machines?: TeamDevice[] }>(fetcher, `${base}/v1/devices?scope=team`, headers, opts.signal),
+      readJsonOrNull<{ devices?: TeamDevice[] }>(fetcher, `${base}/v1/devices?scope=team`, headers, opts.signal),
       readJsonOrNull<unknown>(fetcher, `${base}/v1/ai/connections`, headers, opts.signal),
-      readJsonOrNull<unknown>(fetcher, `${base}/v1/machines/accounts?scope=team`, headers, opts.signal),
+      readJsonOrNull<unknown>(fetcher, `${base}/v1/devices/accounts?scope=team`, headers, opts.signal),
       readJsonOrNull<BillingLinkInfo>(fetcher, `${base}/v1/billing/link`, headers, opts.signal),
     ])
 
-    const rawDevices = devicesRes?.devices ?? devicesRes?.machines ?? []
+    const rawDevices = devicesRes?.devices ?? []
     const devices = Array.isArray(rawDevices) ? rawDevices.map(normalizeDevice) : []
     const deviceNames = new Map<string, string>()
     for (const d of devices) {

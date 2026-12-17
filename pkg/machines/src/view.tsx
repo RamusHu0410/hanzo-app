@@ -198,7 +198,8 @@ function Ready({
   }
   const by = (id: string) => read.machine.rows.find((r) => r.key === id)
   const ownMachines = read.machines.filter((m) => m.owned !== false)
-  const teamMachines = read.machines.filter((m) => m.owned === false)
+  const teamMachines = read.machines.filter((m) => m.owned === false && !m.fleet)
+  const fleetMachines = read.machines.filter((m) => m.owned === false && m.fleet)
   const ownAccounts = read.accounts.filter((a) => a.owned !== false)
   const teamAccounts = read.accounts.filter((a) => a.owned === false)
   const shareAccount = useCallback(
@@ -267,6 +268,16 @@ function Ready({
           ) : null}
         </Section>
       ) : null}
+      {fleetMachines.length > 0 ? (
+        <Section title={t('Org fleet')} slot="machines-fleet">
+          <Text fontSize="$2" color="$aside">
+            {t('Nodes the org links with its application identity. An org admin revokes them.')}
+          </Text>
+          {ordered(fleetMachines).map((m) => (
+            <TeamMachineRow key={m.id} machine={m} now={read.at} />
+          ))}
+        </Section>
+      ) : null}
       <Totals title={t('Usage by provider · last {n} days', { n: range })} slot="machines-providers" rows={read.provider.rows} />
       <Totals title={t('Models · last {n} days', { n: range })} slot="machines-models" rows={read.model.rows} model />
     </YStack>
@@ -304,9 +315,10 @@ function Dot({ state }: { state: Machine['state'] }) {
 
 function kindLabel(kind: Machine['kind'], t: ReturnType<typeof useI18n>['t']): string {
   if (kind === 'browser') return t('Browser')
-  if (kind === 'gpu') return t('GPU')
-  if (kind === 'cloud_compute') return t('Cloud VM')
-  if (kind === 'byo') return t('Fleet node')
+  if (kind === 'mobile') return t('Phone')
+  if (kind === 'tablet') return t('Tablet')
+  if (kind === 'cli') return t('CLI')
+  if (kind === 'node') return t('Fleet node')
   return t('Machine')
 }
 
@@ -371,7 +383,7 @@ function MachineRow({ client, machine: m, used, now, onRevoked }: { client: Clie
     [client, m.id, onRevoked, shareScope],
   )
 
-  const revocable = m.state !== 'revoked' && m.origin !== 'cloud' && m.origin !== 'byo'
+  const revocable = m.state !== 'revoked' && m.owned !== false
   const shareable = revocable && m.kind !== 'browser' && m.owned !== false
   const localModels = advertisedModels(m)
   const seen = m.state === 'online' ? t('online now') : m.last_seen ? t('last seen {when} ago', { when: ago(m.last_seen, now, t) }) : t('never seen')
@@ -383,7 +395,7 @@ function MachineRow({ client, machine: m, used, now, onRevoked }: { client: Clie
           <YStack flex={1} minW={0}>
             <Text fontSize="$3" fontWeight="600" color="$ink" numberOfLines={1}>{m.name}</Text>
             <Text fontSize="$2" color="$aside">
-              {[kindLabel(m.kind, t), m.gpu, m.os, m.version].filter(Boolean).join(' · ')} · {seen}
+              {[kindLabel(m.kind, t), m.accelerator, m.os, m.version].filter(Boolean).join(' · ')} · {seen}
             </Text>
           </YStack>
         </XStack>
@@ -460,12 +472,12 @@ function TeamMachineRow({ machine: m, now }: { machine: Machine; now: Date }) {
           <YStack flex={1} minW={0}>
             <Text fontSize="$3" fontWeight="600" color="$ink" numberOfLines={1}>{m.name}</Text>
             <Text fontSize="$2" color="$aside">
-              {[kindLabel(m.kind, t), m.gpu, m.os, m.version].filter(Boolean).join(' · ')} · {seen}
+              {[kindLabel(m.kind, t), m.accelerator, m.os, m.version].filter(Boolean).join(' · ')} · {seen}
             </Text>
           </YStack>
         </XStack>
         <Badge variant="secondary" size="sm">
-          {m.owner_label ? t('Shared by {owner}', { owner: m.owner_label }) : t('Shared with team')}
+          {m.fleet ? t('Org fleet') : m.owner_label ? t('Shared by {owner}', { owner: m.owner_label }) : t('Shared with team')}
         </Badge>
       </XStack>
       {localModels.length > 0 ? (

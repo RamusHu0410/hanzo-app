@@ -184,7 +184,7 @@ describe('environments', () => {
       'fetch',
       vi.fn(async (url: string) => {
         const p = new URL(url).pathname
-        if (p === '/v1/machines') return Response.json({ machines: [] })
+        if (p === '/v1/devices') return Response.json({ devices: [] })
         if (p === '/v1/dev/sessions') return Response.json({ id: 'cell-1', zap: 'https://cell.test/zap', sandbox: 'sb-1' })
         return new Response('', { status: 404 })
       }),
@@ -213,7 +213,7 @@ describe('environments', () => {
     container.remove()
   })
 
-  test('DevScope fetches /v1/machines once without aborting when host object identity churns with the same api/org/token', async () => {
+  test('DevScope fetches /v1/devices once without aborting when host object identity churns with the same api/org/token', async () => {
     const signals: AbortSignal[] = []
     let machineCalls = 0
     let deleteCalls = 0
@@ -221,10 +221,10 @@ describe('environments', () => {
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         const p = new URL(url).pathname
-        if (p === '/v1/machines') {
+        if (p === '/v1/devices') {
           machineCalls++
           if (init?.signal) signals.push(init.signal)
-          return Response.json({ machines: [{ id: 'src_ra', name: 'ra', state: 'online', zap: 'https://zap.hanzo.ai/v1/dev/zap/src_ra' }] })
+          return Response.json({ devices: [{ id: 'src_ra', name: 'ra', state: 'online', zap: 'https://zap.hanzo.ai/v1/dev/zap/src_ra' }] })
         }
         if (p === '/v1/dev/sessions' && init?.method === 'POST') {
           return Response.json({ id: 'cell-1', zap: 'https://cell.test/zap', sandbox: 'sb-1' })

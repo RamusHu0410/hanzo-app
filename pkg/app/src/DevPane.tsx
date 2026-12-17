@@ -6,7 +6,7 @@
 // gets the Chat surface, which answers on the free pool (Chat.tsx `sendAnon`).
 // With nothing open it is the composer ("Build what's next.": `DevHome`,
 // runnable with no environment: Cloud is plain chat on the account); a turn
-// aimed at a linked Mac (`GET /v1/machines`) or a leased Cloud cell hands over
+// aimed at a linked Mac (`GET /v1/devices`) or a leased Cloud cell hands over
 // to that runtime (`DevProvider` + `DevWorkspace`), a thread view with a dock beside it. The dock is Tabs' own panes for the
 // runtime's sandbox (@hanzo/tabs `frameUrl`): the terminal, and the browser as
 // pixels with Watching / Take control (the screen page's own view-only switch,

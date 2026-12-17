@@ -1,4 +1,4 @@
-// A fake /v1/machines for the browser tests: nothing reaches Hanzo.
+// A fake /v1/devices for the browser tests: nothing reaches Hanzo.
 import type { Page } from '@playwright/test'
 
 export const SHOTS = process.env.E2E_SHOTS ?? 'test-results/shots'
@@ -10,10 +10,10 @@ const ahead = (ms: number) => new Date(Date.now() + ms).toISOString()
 const row = (key: string, inputTokens: number, outputTokens: number, cacheTokens: number, costUsd: number) => ({ key, inputTokens, outputTokens, cacheTokens, costUsd })
 
 export const MACHINES = [
-  { id: 'src_mac', kind: 'desktop', origin: 'linked', name: "Zed's MacBook Pro", os: 'darwin', arch: 'arm64', version: '1.8.4', state: 'online', last_seen: ago(20_000), linked_at: ago(9 * 86_400_000), providers: [] },
-  { id: 'src_studio', kind: 'desktop', origin: 'linked', name: 'Studio Mac', os: 'darwin', arch: 'arm64', version: '1.8.4', state: 'offline', last_seen: ago(3 * 3_600_000), linked_at: ago(12 * 86_400_000), providers: [] },
-  { id: 'src_chrome', kind: 'browser', origin: 'linked', name: 'Chrome on Studio', os: 'Chrome 142', version: '1.8.4', state: 'online', last_seen: ago(40_000), linked_at: ago(20 * 86_400_000), providers: [] },
-  { id: 'src_old', kind: 'desktop', origin: 'linked', name: 'Old Laptop', os: 'linux', version: '1.7.0', state: 'revoked', last_seen: ago(30 * 86_400_000), linked_at: ago(60 * 86_400_000), providers: [] },
+  { id: 'src_mac', kind: 'desktop', name: "Zed's MacBook Pro", os: 'darwin', arch: 'arm64', version: '1.8.4', state: 'online', last_seen: ago(20_000), linked_at: ago(9 * 86_400_000), providers: [] },
+  { id: 'src_studio', kind: 'desktop', name: 'Studio Mac', os: 'darwin', arch: 'arm64', version: '1.8.4', state: 'offline', last_seen: ago(3 * 3_600_000), linked_at: ago(12 * 86_400_000), providers: [] },
+  { id: 'src_chrome', kind: 'browser', name: 'Chrome on Studio', os: 'Chrome 142', version: '1.8.4', state: 'online', last_seen: ago(40_000), linked_at: ago(20 * 86_400_000), providers: [] },
+  { id: 'src_old', kind: 'desktop', name: 'Old Laptop', os: 'linux', version: '1.7.0', state: 'revoked', last_seen: ago(30 * 86_400_000), linked_at: ago(60 * 86_400_000), providers: [] },
 ]
 
 export const ACCOUNTS = [
@@ -55,10 +55,10 @@ export interface Fake {
 
 export const fresh = (over: Partial<Fake> = {}): Fake => ({ calls: [], machines: MACHINES, accounts: ACCOUNTS, fail: false, ...over })
 
-/** Holds an IAM token in the page and answers /v1/machines* from `fake`. */
+/** Holds an IAM token in the page and answers /v1/devices* from `fake`. */
 export async function arrange(page: Page, fake: Fake, token = 'iam-token') {
   await page.addInitScript((t) => t && localStorage.setItem('token', t), token)
-  await page.route('**/v1/machines**', async (route) => {
+  await page.route('**/v1/devices**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     fake.calls.push({ method: req.method(), url })
@@ -68,12 +68,12 @@ export async function arrange(page: Page, fake: Fake, token = 'iam-token') {
       fake.machines = fake.machines.map((m) => ((m as { id: string }).id === id ? { ...(m as object), state: 'revoked' } : m))
       return route.fulfill({ status: 204 })
     }
-    if (url.pathname === '/v1/machines/usage') {
+    if (url.pathname === '/v1/devices/usage') {
       const populated = fake.machines.length > 0
       return route.fulfill({ json: populated ? USAGE[url.searchParams.get('by')!] : { rows: [], snapshots: [] } })
     }
-    if (url.pathname === '/v1/machines/accounts') return route.fulfill({ json: { accounts: fake.accounts } })
-    return route.fulfill({ json: { machines: fake.machines } })
+    if (url.pathname === '/v1/devices/accounts') return route.fulfill({ json: { accounts: fake.accounts } })
+    return route.fulfill({ json: { devices: fake.machines } })
   })
 }
 

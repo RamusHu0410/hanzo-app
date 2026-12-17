@@ -135,13 +135,13 @@ describe('availability', () => {
     expect(availability(login(), mac, 'extension', 'chr').reason).toBe('Runs from Hanzo Dev or hanzo.app')
   })
   test('team-shared online device login is usable as "Run on <device> (team)"', () => {
-    const teamGpu = { ...src('gpu1', 'online', undefined, 'Alice GPU', 'gpu'), owned: false, share_scope: 'team' as const }
+    const teamGpu = { ...src('gpu1', 'online', undefined, 'Alice GPU', 'desktop'), owned: false, share_scope: 'team' as const }
     const teamAcct = login({ sourceId: 'gpu1', owned: false, share_scope: 'team', shared: false })
     expect(availability(teamAcct, teamGpu, 'web')).toEqual({ usable: true, reason: 'Run on Alice GPU (team)' })
     expect(choose(teamAcct, teamGpu, 'web')).toEqual({ via: 'desktop', source: 'gpu1', instance: 'claude-1' })
   })
   test('team-shared local_ai provider on online device is usable as "Local AI on <device>"', () => {
-    const teamGpu = { ...src('gpu1', 'online', undefined, 'Spark GB10', 'gpu'), owned: false, share_scope: 'org' as const }
+    const teamGpu = { ...src('gpu1', 'online', undefined, 'Spark GB10', 'desktop'), owned: false, share_scope: 'org' as const }
     const localAi: Account = {
       id: 'la1', provider: 'ollama', kind: 'local_ai', classes: ['local'], sourceId: 'gpu1', instance: 'default', owned: false, share_scope: 'org',
     }

@@ -1,6 +1,6 @@
 /**
- * The cloud client: `GET /v1/machines`, `GET /v1/machines/usage`,
- * `GET|POST|DELETE /v1/machines/accounts`, `DELETE /v1/machines/{id}`. The host
+ * The cloud client: `GET /v1/devices`, `GET /v1/devices/usage`,
+ * `GET|POST|DELETE /v1/devices/accounts`, `DELETE /v1/devices/{id}`. The host
  * names the gateway and holds the IAM token; nothing here signs anyone in.
  */
 import type { Account, By, ListScope, Machine, ProviderState, Range, ShareScope, Usage } from './types'
@@ -107,26 +107,11 @@ export function createClient(opts: ClientOptions) {
     /** Whether a token is held: the view asks before it reads. */
     signedIn: (): boolean => Boolean(read(opts.token)),
 
-    /** The caller's machines (and team-shared machines when `scope: 'team'`), newest heartbeat first. */
+    /** The caller's devices (plus team-shared devices and the org's fleet nodes when `scope: 'team'`), newest heartbeat first. */
     async machines(optsOrSignal?: AbortSignal | ListOptions): Promise<Machine[]> {
       const { signal, scope } = parseListOptions(optsOrSignal)
-      const body = await call<{ machines?: Machine[]; devices?: Machine[]; sources?: Machine[] }>(withScope('/v1/machines', scope), { signal })
-      return (body.machines ?? body.devices ?? body.sources ?? []).map(normalizeMachine)
-    },
-
-    /** Linked devices from `/v1/devices` (with optional `scope: 'team'`), falling back to `/v1/machines` on older backends. */
-    async devices(optsOrSignal?: AbortSignal | ListOptions): Promise<Machine[]> {
-      const { signal, scope } = parseListOptions(optsOrSignal)
-      try {
-        const body = await call<{ devices?: Machine[]; machines?: Machine[]; sources?: Machine[] }>(withScope('/v1/devices', scope), { signal })
-        return (body.devices ?? body.machines ?? body.sources ?? []).map(normalizeMachine)
-      } catch (e) {
-        if (e instanceof MachinesError && e.status === 404) {
-          const body = await call<{ machines?: Machine[]; sources?: Machine[] }>(withScope('/v1/machines', scope), { signal })
-          return (body.machines ?? body.sources ?? []).map(normalizeMachine)
-        }
-        throw e
-      }
+      const body = await call<{ devices?: Machine[] }>(withScope('/v1/devices', scope), { signal })
+      return (body.devices ?? []).map(normalizeMachine)
     },
 
     /** Update the sharing scope for a linked device (`private | devices | team | org`). */
@@ -142,19 +127,19 @@ export function createClient(opts: ClientOptions) {
 
     /** Revoke a linked machine: the cloud drops its routes and answers 410 to the next heartbeat. */
     async revoke(id: string): Promise<void> {
-      await call<void>(`/v1/machines/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await call<void>(`/v1/devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
 
     /** Every provider login the caller's machines detected and every key in KMS (plus team-shared when `scope: 'team'`). A missing class list is `local`. */
     async accounts(optsOrSignal?: AbortSignal | ListOptions): Promise<Account[]> {
       const { signal, scope } = parseListOptions(optsOrSignal)
-      const body = await call<{ accounts?: Account[] }>(withScope('/v1/machines/accounts', scope), { signal })
+      const body = await call<{ accounts?: Account[] }>(withScope('/v1/devices/accounts', scope), { signal })
       return (body.accounts ?? []).map(normalizeAccount)
     },
 
     /** Update the sharing scope for a provider account or KMS key (`private | devices | team | org`). */
     async setAccountShare(id: string, share_scope: ShareScope): Promise<Account> {
-      const body = await call<Account | { account?: Account }>(`/v1/machines/accounts/${encodeURIComponent(id)}/share`, {
+      const body = await call<Account | { account?: Account }>(`/v1/devices/accounts/${encodeURIComponent(id)}/share`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ share_scope }),
@@ -166,7 +151,7 @@ export function createClient(opts: ClientOptions) {
     /** Seal a key into KMS. The value is sent once and never returned. */
     async addKey(key: { provider: string; label: string; value: string }): Promise<Account> {
       return normalizeAccount(
-        await call<Account>('/v1/machines/accounts', {
+        await call<Account>('/v1/devices/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...key, kind: 'key' }),
@@ -176,14 +161,14 @@ export function createClient(opts: ClientOptions) {
 
     /** Delete a key (its KMS secret first, then the row). */
     async removeAccount(id: string): Promise<void> {
-      await call<void>(`/v1/machines/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await call<void>(`/v1/devices/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
 
     /** Totals by `by`, and the latest snapshot per (machine, provider). Counts that are not numbers read as 0. */
     async usage(by: By, range: Range, now = new Date(), signal?: AbortSignal): Promise<Usage> {
       const { from, to } = span(range, now)
       const q = new URLSearchParams({ by, from, to })
-      const body = await call<Partial<Usage>>(`/v1/machines/usage?${q}`, { signal })
+      const body = await call<Partial<Usage>>(`/v1/devices/usage?${q}`, { signal })
       return {
         rows: (body.rows ?? []).map((r) => ({
           key: String(r.key),

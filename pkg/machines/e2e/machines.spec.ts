@@ -1,7 +1,7 @@
 // The machines & providers view in a browser, mounted the way a host with no
 // React mounts it, against a fake api.
 import { expect, test } from '@playwright/test'
-import { arrange, DESKTOP, fresh, PHONE, SHOTS } from './fake'
+import { arrange, DESKTOP, fresh, MACHINES, PHONE, SHOTS } from './fake'
 
 for (const [label, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
   test.describe(label, () => {
@@ -47,6 +47,25 @@ for (const [label, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
       await page.screenshot({ path: `${SHOTS}/view-populated-${label}-dark.png`, fullPage: true })
     })
 
+    test('fleet nodes sit apart from what teammates shared, and offer no revoke', async ({ page }) => {
+      const teammate = { id: 'dev_alice', kind: 'desktop', name: "Alice's Mac", os: 'darwin', version: '1.8.4', state: 'online', last_seen: new Date().toISOString(), linked_at: new Date().toISOString(), owned: false, owner_label: 'Alice', share_scope: 'team', providers: [] }
+      const node = { id: 'dev_dgx', kind: 'node', name: 'dgx', os: 'linux', version: '0.6.3', state: 'online', last_seen: new Date().toISOString(), linked_at: new Date().toISOString(), owned: false, fleet: true, accelerator: 'GB10', providers: [] }
+      await arrange(page, fresh({ machines: [...MACHINES, teammate, node] }))
+      await page.goto('/?pick=0')
+
+      const fleet = page.locator('[data-slot="machines-fleet"]')
+      await expect(fleet).toContainText('Org fleet')
+      const dgx = fleet.locator('[data-slot="team-machine"][data-id="dev_dgx"]')
+      await expect(dgx).toContainText('Fleet node')
+      await expect(dgx).toContainText('GB10')
+      await expect(dgx.getByRole('button')).toHaveCount(0)
+
+      const team = page.locator('[data-slot="machines-team"]')
+      await expect(team.locator('[data-id="dev_alice"]')).toContainText('Shared by Alice')
+      await expect(team.locator('[data-id="dev_dgx"]')).toHaveCount(0)
+      await page.screenshot({ path: `${SHOTS}/view-fleet-${label}-light.png`, fullPage: true })
+    })
+
     test('empty: nothing linked says how to link', async ({ page }) => {
       await arrange(page, fresh({ machines: [], accounts: [] }))
       await page.goto('/')
@@ -73,7 +92,7 @@ test('the range asks the cloud for 7 days, then 30', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('[data-slot="account"]').first()).toBeVisible()
   const span = (url: URL) => Math.round((Date.parse(url.searchParams.get('to')!) - Date.parse(url.searchParams.get('from')!)) / 86_400_000)
-  const usage = () => fake.calls.filter((c) => c.url.pathname === '/v1/machines/usage')
+  const usage = () => fake.calls.filter((c) => c.url.pathname === '/v1/devices/usage')
   expect(new Set(usage().map((c) => span(c.url)))).toEqual(new Set([7]))
   expect(new Set(usage().map((c) => c.url.searchParams.get('by')))).toEqual(new Set(['provider', 'model', 'machine']))
   await page.getByRole('tab', { name: '30 days' }).click()
@@ -97,7 +116,7 @@ test('revoke asks first, and only a confirmed one reaches the cloud', async ({ p
   await mac.getByRole('button', { name: "Revoke Zed's MacBook Pro" }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
   await expect(mac).toHaveAttribute('data-state', 'revoked')
-  expect(fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.url.pathname)).toEqual(['/v1/machines/src_mac'])
+  expect(fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.url.pathname)).toEqual(['/v1/devices/src_mac'])
   await expect(mac.getByRole('button', { name: /^Revoke/ })).toHaveCount(0)
 })
 

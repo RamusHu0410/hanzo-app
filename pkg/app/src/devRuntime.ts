@@ -3,7 +3,7 @@
 //
 //   local    the host's own Dev (where().runtime): Hanzo Desktop's computer.
 //   machine  a computer they linked with `hanzo link` (Hanzo Link): the first of
-//            GET /v1/machines that is online and publishes a ZAP endpoint.
+//            GET /v1/devices that is online and publishes a ZAP endpoint.
 //   cell     their cloud sandbox: POST /v1/dev/sessions leases it and answers
 //            { id, label, zap, sandbox } (HIP-1330); DELETE /v1/dev/sessions/:id
 //            releases it. A lease creates state, so it is asked for only when no
@@ -18,7 +18,7 @@ import { api } from './lib/api'
 import { bearer } from './lib/session'
 import { where } from './where'
 
-/** A linked computer, as `GET /v1/machines` lists it (Hanzo Link). */
+/** A linked computer, as `GET /v1/devices` lists it (Hanzo Link). */
 interface MachineRow {
   id: string
   kind?: string
@@ -64,8 +64,8 @@ const tokenFor = (host?: RuntimeHost | null) => async (): Promise<string> => hos
 
 /** The linked machines, online, that a browser can reach over ZAP (https; WebTransport has no plain http). Reads only; nothing is leased. */
 export async function machines(signal?: AbortSignal, host?: RuntimeHost | null): Promise<readonly DevRuntime[]> {
-  const found = await call<{ machines?: MachineRow[]; sources?: MachineRow[] }>('GET', '/v1/machines', signal, host)
-  return (found?.machines ?? found?.sources ?? [])
+  const found = await call<{ devices?: MachineRow[] }>('GET', '/v1/devices', signal, host)
+  return (found?.devices ?? [])
     .filter((m) => m.zap && m.state === 'online' && origin(m.zap).startsWith('https:'))
     .map((m) => ({ kind: 'machine', id: m.id, label: m.name ?? m.id, zap: origin(m.zap as string), token: tokenFor(host) }))
 }
