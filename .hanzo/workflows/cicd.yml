@@ -1,0 +1,28 @@
+name: CI/CD
+
+# The caller, and deliberately nothing else: triggers plus the import. All real
+# config is the repo-root hanzo.yml, which platform.hanzo.ai reads too.
+#
+# `.hanzo/workflows`: the Factory (git.hanzo.ai) holds this repository and runs
+# its workflows natively on the Hanzo runner fleet. Nothing is filed under
+# `.github/workflows`, so GitHub queues no job and no builder we do not own is
+# ever asked.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cicd:
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: hanzoai/ci/.github/workflows/build.yml@v2
+    secrets: inherit
