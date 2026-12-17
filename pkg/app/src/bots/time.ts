@@ -70,22 +70,24 @@ export function cron(expr: string, locale: string, t: Say = english): string {
 
   const everyMinutes = step(minute)
   if (everyMinutes !== null && hour === '*') {
+    if (everyMinutes <= 0 || everyMinutes >= 60 || 60 % everyMinutes !== 0) return expr
     return weekdays
       ? t('Every {n} minutes on weekdays', { n: everyMinutes })
       : t('Every {n} minutes', { n: everyMinutes })
   }
 
   const m = whole(minute)
-  if (m === null) return expr
+  if (m === null || m > 59) return expr
   if (hour === '*') return weekdays ? t('Every hour on weekdays') : t('Every hour')
   const everyHours = step(hour)
   if (everyHours !== null) {
+    if (everyHours <= 0 || everyHours >= 24 || 24 % everyHours !== 0) return expr
     return weekdays
       ? t('Every {n} hours on weekdays', { n: everyHours })
       : t('Every {n} hours', { n: everyHours })
   }
   const h = whole(hour)
-  if (h === null || h > 23 || m > 59) return expr
+  if (h === null || h > 23) return expr
   const at = clock(h, m, locale)
   return weekdays ? t('Weekdays at {time}', { time: at }) : t('Every day at {time}', { time: at })
 }
