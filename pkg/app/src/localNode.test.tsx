@@ -46,13 +46,17 @@ vi.mock('@hanzo/ui', () => ({
 import {
   DEFAULT_HANZOD_URL,
   cancelNodePull,
+  fetchNodeHealth,
   fetchNodeModels,
   fetchNodePulls,
   fetchNodeRuntimes,
   fetchNodeStatus,
   formatBytes,
+  formatNodeBrandBadge,
   getHanzodUrl,
+  groupChainsByBrand,
   loadNodeModel,
+  parseNodeHealth,
   rollbackNodeModel,
   setHanzodUrl,
   startNodePull,
@@ -319,6 +323,71 @@ describe('localNode universal hanzod client', () => {
     expect(formatBytes(0)).toBe('0 B')
     expect(formatBytes(4_800_000_000)).toBe('4.8 GB')
     expect(formatBytes(120_000_000)).toBe('120 MB')
+  })
+
+  test('parseNodeHealth and fetchNodeHealth parse exact dgx (hanzod), isis (zood), and van (luxd) /health payloads', async () => {
+    const makeLiveHealth = (brand: 'hanzo' | 'lux' | 'zoo', service: 'hanzod' | 'luxd' | 'zood') => ({
+      ok: true,
+      brand,
+      service,
+      version: '0.6.5',
+      chain: {
+        mode: 'embedded-multi',
+        status: 'running',
+        running: true,
+        brand,
+        node_id: '4e11d7cdbaa623cb463cdd764d689d96c210935d',
+        rpc: '0.0.0.0:19630',
+        mesh: '0.0.0.0:19640',
+        chain_count: 9,
+        peers_connected: 36,
+        peers_expected: 36,
+        chains: [
+          { key: 'hanzo/devnet', brand: 'hanzo', network: 'devnet', network_id: 3, chain_id: 36964, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'hanzo/mainnet', brand: 'hanzo', network: 'mainnet', network_id: 1, chain_id: 36963, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'hanzo/testnet', brand: 'hanzo', network: 'testnet', network_id: 2, chain_id: 36962, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'lux/devnet', brand: 'lux', network: 'devnet', network_id: 3, chain_id: 96367, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'lux/mainnet', brand: 'lux', network: 'mainnet', network_id: 1, chain_id: 96369, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'lux/testnet', brand: 'lux', network: 'testnet', network_id: 2, chain_id: 96368, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'zoo/devnet', brand: 'zoo', network: 'devnet', network_id: 3, chain_id: 200202, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'zoo/mainnet', brand: 'zoo', network: 'mainnet', network_id: 1, chain_id: 200200, peers_connected: 4, committee_len: 5, height: 0 },
+          { key: 'zoo/testnet', brand: 'zoo', network: 'testnet', network_id: 2, chain_id: 200201, peers_connected: 4, committee_len: 5, height: 0 },
+        ],
+      },
+    })
+
+    for (const [brand, service, label, badge] of [
+      ['hanzo', 'hanzod', 'Hanzo', 'hanzod · Hanzo'],
+      ['lux', 'luxd', 'Lux', 'luxd · Lux'],
+      ['zoo', 'zood', 'Zoo', 'zood · Zoo'],
+    ] as const) {
+      const mockFetch = vi.fn(async (url: string) => {
+        if (url.endsWith('/health')) return jsonResponse(makeLiveHealth(brand, service))
+        return jsonResponse({}, 404)
+      }) as unknown as typeof fetch
+
+      const health = await fetchNodeHealth({ fetchImpl: mockFetch })
+      expect(health.online).toBe(true)
+      expect(health.brand).toBe(brand)
+      expect(health.service).toBe(service)
+      expect(health.brand_label).toBe(label)
+      expect(health.version).toBe('0.6.5')
+      expect(formatNodeBrandBadge(health.brand, health.service)).toBe(badge)
+      expect(health.chain?.chain_count).toBe(9)
+      expect(health.chain?.peers_connected).toBe(36)
+      expect(health.chain?.peers_expected).toBe(36)
+
+      const groups = groupChainsByBrand(health.chain?.chains ?? [])
+      expect(groups.map((g) => g.brand)).toEqual(['hanzo', 'lux', 'zoo'])
+      expect(groups[0].chains.map((c) => c.chain_id)).toEqual([36963, 36962, 36964])
+      expect(groups[1].chains.map((c) => c.chain_id)).toEqual([96369, 96368, 96367])
+      expect(groups[2].chains.map((c) => c.chain_id)).toEqual([200200, 200201, 200202])
+    }
+
+    // Rejects non-ok or non-tri-brand health payloads.
+    expect(parseNodeHealth({ ok: false, brand: 'zoo', service: 'zood' })).toBeNull()
+    expect(parseNodeHealth({ ok: true, service: 'nginx' })).toBeNull()
+    expect(parseNodeHealth({ status: 'ok' })).toBeNull()
   })
 })
 
@@ -652,5 +721,95 @@ describe('LocalNodePanel shared monochrome UI', () => {
     } finally {
       ;(globalThis as unknown as { EventSource?: unknown }).EventSource = prevES
     }
+  })
+
+  test('renders zood / luxd primary brand badge, co-validated networks, and unified local AI models', async () => {
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/health')) {
+        return jsonResponse({
+          ok: true,
+          brand: 'zoo',
+          service: 'zood',
+          version: '0.6.5',
+          chain: {
+            mode: 'embedded-multi',
+            status: 'running',
+            running: true,
+            brand: 'zoo',
+            chain_count: 9,
+            peers_connected: 36,
+            peers_expected: 36,
+            chains: [
+              { key: 'hanzo/mainnet', brand: 'hanzo', network: 'mainnet', chain_id: 36963 },
+              { key: 'hanzo/testnet', brand: 'hanzo', network: 'testnet', chain_id: 36962 },
+              { key: 'hanzo/devnet', brand: 'hanzo', network: 'devnet', chain_id: 36964 },
+              { key: 'lux/mainnet', brand: 'lux', network: 'mainnet', chain_id: 96369 },
+              { key: 'lux/testnet', brand: 'lux', network: 'testnet', chain_id: 96368 },
+              { key: 'lux/devnet', brand: 'lux', network: 'devnet', chain_id: 96367 },
+              { key: 'zoo/mainnet', brand: 'zoo', network: 'mainnet', chain_id: 200200 },
+              { key: 'zoo/testnet', brand: 'zoo', network: 'testnet', chain_id: 200201 },
+              { key: 'zoo/devnet', brand: 'zoo', network: 'devnet', chain_id: 200202 },
+            ],
+          },
+        })
+      }
+      if (url.endsWith('/v1/engine/status')) {
+        return jsonResponse({
+          status: 'running',
+          engine_running: true,
+          active_runtime: 'hanzo-engine',
+          default_runtime: 'hanzo-engine',
+          active_model: 'zen7',
+          memory_bytes: 130_660_753_408,
+          runtimes: [
+            { id: 'hanzo-engine', name: 'Hanzo Engine', default: true, installed: true, running: true, url: 'http://127.0.0.1:3690/v1/engine', models: ['zen7'], models_count: 1 },
+          ],
+        })
+      }
+      if (url.endsWith('/v1/engine/runtimes')) {
+        return jsonResponse({
+          default_runtime: 'hanzo-engine',
+          runtimes: [
+            { id: 'hanzo-engine', name: 'Hanzo Engine', default: true, installed: true, running: true, url: 'http://127.0.0.1:3690/v1/engine', models: ['zen7'], models_count: 1 },
+          ],
+        })
+      }
+      if (url.endsWith('/v1/engine/models')) {
+        return jsonResponse({
+          data: [
+            { id: 'zen7', format: 'safetensors', model_type: 'vlm', size_bytes: 46_902_467_019, source: 'catalog', runtime: 'hanzo-engine', loaded: true },
+          ],
+        })
+      }
+      if (url.endsWith('/v1/engine/pulls')) return jsonResponse({ pulls: [] })
+      return jsonResponse({}, 404)
+    }) as unknown as typeof fetch
+
+    const root = createRoot(host)
+    act(() => {
+      root.render(
+        createElement(LocalNodePanel, {
+          baseUrl: 'http://127.0.0.1:3690',
+          pollIntervalMs: 0,
+          fetchImpl: mockFetch,
+        }),
+      )
+    })
+    await flushUi()
+
+    expect(host.textContent).toContain('Zoo Node')
+    const brandPill = host.querySelector('[data-slot="local-node-panel-brand"]')
+    expect(brandPill?.getAttribute('data-brand')).toBe('zoo')
+    expect(brandPill?.getAttribute('data-service')).toBe('zood')
+    expect(brandPill?.textContent).toContain('zood · Zoo · v0.6.5')
+    expect(host.textContent).toContain('Co-Validated Networks (9)')
+    expect(host.textContent).toContain('36/36 peers')
+    expect(host.querySelector('[data-slot="local-node-panel-chain-group-hanzo"]')?.textContent).toContain('36963')
+    expect(host.querySelector('[data-slot="local-node-panel-chain-group-lux"]')?.textContent).toContain('96369')
+    expect(host.querySelector('[data-slot="local-node-panel-chain-group-zoo"]')?.textContent).toContain('200200')
+    expect(host.querySelector('[data-slot="local-node-panel-runtime-hanzo-engine"]')?.getAttribute('data-running')).toBe('true')
+    expect(host.textContent).toContain('zen7')
+
+    act(() => root.unmount())
   })
 })

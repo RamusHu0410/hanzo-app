@@ -13,6 +13,55 @@ export const HANZOD_URL_STORAGE_KEY = 'hanzo.hanzod.url'
 const DEFAULT_TIMEOUT_MS = 1800
 const LOAD_TIMEOUT_MS = 30_000
 
+export type NodeBrand = 'hanzo' | 'lux' | 'zoo'
+export type NodeService = 'hanzod' | 'luxd' | 'zood'
+
+export interface NodeChainEntry {
+  key: string
+  brand: string
+  network: string
+  network_id?: number
+  chain_id: number
+  mesh?: string
+  aliases?: string[]
+  quorum?: number
+  committee_len?: number
+  peers_connected?: number
+  height?: number
+}
+
+export interface NodeChainHealth {
+  mode?: string
+  status?: string
+  running: boolean
+  brand?: string
+  node_id?: string
+  rpc?: string
+  mesh?: string
+  chain_count: number
+  peers_connected: number
+  peers_expected: number
+  chains: NodeChainEntry[]
+}
+
+export interface NodeHealth {
+  online: boolean
+  ok: boolean
+  base_url: string
+  brand: NodeBrand
+  service: NodeService
+  brand_label: string
+  version?: string
+  chain?: NodeChainHealth
+  error?: string
+}
+
+export interface NodeChainGroup {
+  brand: string
+  label: string
+  chains: NodeChainEntry[]
+}
+
 export interface NodeRequestOptions {
   baseUrl?: string
   timeoutMs?: number
@@ -118,6 +167,11 @@ export interface NodeStatus {
   endpoints?: NodeEndpoints
   runtimes: NodeRuntime[]
   active_pulls: NodePull[]
+  brand?: NodeBrand
+  service?: NodeService
+  brand_label?: string
+  version?: string
+  chain?: NodeChainHealth
   error?: string
 }
 
@@ -193,7 +247,10 @@ function trimTrailingSlash(url: string): string {
 function readEnvHanzodUrl(): string | null {
   try {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-    const val = proc?.env?.HANZOD_URL?.trim()
+    const val =
+      proc?.env?.HANZOD_URL?.trim() ||
+      proc?.env?.LUXD_URL?.trim() ||
+      proc?.env?.ZOOD_URL?.trim()
     if (val) return trimTrailingSlash(val)
   } catch {
     // Non-Node environments without process.env
@@ -459,6 +516,176 @@ function offlineStatus(baseUrl: string, error?: string): NodeStatus {
   }
 }
 
+export function normalizeNodeBrand(raw: unknown): NodeBrand | null {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw.trim().toLowerCase().replace(/\.exe$/, '')
+  if (cleaned === 'hanzo' || cleaned === 'hanzod') return 'hanzo'
+  if (cleaned === 'lux' || cleaned === 'luxd') return 'lux'
+  if (cleaned === 'zoo' || cleaned === 'zood') return 'zoo'
+  return null
+}
+
+export function serviceForBrand(brand: NodeBrand): NodeService {
+  if (brand === 'lux') return 'luxd'
+  if (brand === 'zoo') return 'zood'
+  return 'hanzod'
+}
+
+export function brandDisplayName(brand: string): string {
+  const normalized = brand.trim().toLowerCase()
+  if (normalized === 'hanzo' || normalized === 'hanzod') return 'Hanzo'
+  if (normalized === 'lux' || normalized === 'luxd') return 'Lux'
+  if (normalized === 'zoo' || normalized === 'zood') return 'Zoo'
+  return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : 'Hanzo'
+}
+
+export function formatNodeBrandBadge(brand: NodeBrand | string, service?: NodeService | string): string {
+  const resolvedBrand = normalizeNodeBrand(brand) ?? normalizeNodeBrand(service) ?? 'hanzo'
+  const resolvedService = service && normalizeNodeBrand(service) ? String(service).toLowerCase() : serviceForBrand(resolvedBrand)
+  return `${resolvedService} · ${brandDisplayName(resolvedBrand)}`
+}
+
+const CANONICAL_CHAIN_BRAND_ORDER = ['hanzo', 'lux', 'zoo'] as const
+const NETWORK_SORT_ORDER: Record<string, number> = { mainnet: 0, testnet: 1, devnet: 2 }
+
+export function groupChainsByBrand(chains: readonly NodeChainEntry[]): NodeChainGroup[] {
+  const byBrand = new Map<string, NodeChainEntry[]>()
+  for (const chain of chains) {
+    const b = (chain.brand || chain.key.split('/')[0] || 'hanzo').trim().toLowerCase()
+    const bucket = byBrand.get(b) ?? []
+    bucket.push(chain)
+    byBrand.set(b, bucket)
+  }
+  const keys = [
+    ...CANONICAL_CHAIN_BRAND_ORDER.filter((b) => byBrand.has(b)),
+    ...[...byBrand.keys()]
+      .filter((b) => !CANONICAL_CHAIN_BRAND_ORDER.includes(b as (typeof CANONICAL_CHAIN_BRAND_ORDER)[number]))
+      .sort(),
+  ]
+  return keys.map((b) => ({
+    brand: b,
+    label: brandDisplayName(b),
+    chains: [...(byBrand.get(b) ?? [])].sort(
+      (a, c) => (NETWORK_SORT_ORDER[a.network] ?? 9) - (NETWORK_SORT_ORDER[c.network] ?? 9),
+    ),
+  }))
+}
+
+function normalizeChainHealth(raw: unknown): NodeChainHealth | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  const rawChains = Array.isArray(obj.chains) ? obj.chains : []
+  const chains: NodeChainEntry[] = []
+  for (const item of rawChains) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const key = toStringOrNull(rec.key)
+    if (!key) continue
+    const brand = (toStringOrNull(rec.brand) || key.split('/')[0] || 'hanzo').toLowerCase()
+    const network = (toStringOrNull(rec.network) || key.split('/')[1] || 'mainnet').toLowerCase()
+    chains.push({
+      key,
+      brand,
+      network,
+      network_id: typeof rec.network_id === 'number' ? rec.network_id : undefined,
+      chain_id: toNumber(rec.chain_id, 0),
+      mesh: toStringOrNull(rec.mesh) || undefined,
+      aliases: Array.isArray(rec.aliases)
+        ? rec.aliases.filter((a): a is string => typeof a === 'string')
+        : undefined,
+      quorum: typeof rec.quorum === 'number' ? rec.quorum : undefined,
+      committee_len: typeof rec.committee_len === 'number' ? rec.committee_len : undefined,
+      peers_connected: typeof rec.peers_connected === 'number' ? rec.peers_connected : undefined,
+      height: typeof rec.height === 'number' ? rec.height : undefined,
+    })
+  }
+  return {
+    mode: toStringOrNull(obj.mode) || undefined,
+    status: toStringOrNull(obj.status) || undefined,
+    running: Boolean(obj.running),
+    brand: toStringOrNull(obj.brand) || undefined,
+    node_id: toStringOrNull(obj.node_id) || undefined,
+    rpc: toStringOrNull(obj.rpc) || undefined,
+    mesh: toStringOrNull(obj.mesh) || undefined,
+    chain_count: toNumber(obj.chain_count, chains.length),
+    peers_connected: toNumber(obj.peers_connected, 0),
+    peers_expected: toNumber(obj.peers_expected, 0),
+    chains,
+  }
+}
+
+/**
+ * Parse a live `/health` JSON payload from any unified tri-brand node daemon
+ * (`hanzod` | `luxd` | `zood`). Returns `null` when `ok !== true` or when
+ * neither `service` nor `brand` matches one of the three brands.
+ */
+export function parseNodeHealth(
+  raw: unknown,
+  baseUrl = DEFAULT_HANZOD_URL,
+): NodeHealth | null {
+  if (!raw || typeof raw !== 'object') return null
+  const body = raw as Record<string, unknown>
+  if (body.ok !== true) return null
+  const chain = normalizeChainHealth(body.chain)
+  const brand =
+    normalizeNodeBrand(body.service) ??
+    normalizeNodeBrand(body.brand) ??
+    normalizeNodeBrand(chain?.brand)
+  if (!brand) return null
+  const service = serviceForBrand(brand)
+  return {
+    online: true,
+    ok: true,
+    base_url: trimTrailingSlash(baseUrl),
+    brand,
+    service,
+    brand_label: brandDisplayName(brand),
+    version: toStringOrNull(body.version) || undefined,
+    chain,
+  }
+}
+
+/**
+ * Probe the live tri-brand node health endpoint (`GET /health`, fallback `/v1/dev/health`)
+ * to identify the active host daemon (`hanzod` | `luxd` | `zood`) and co-validated chains.
+ */
+export async function fetchNodeHealth(opts: NodeRequestOptions = {}): Promise<NodeHealth> {
+  const baseUrl = getHanzodUrl(opts.baseUrl)
+  const res = await requestJson('/health', { method: 'GET' }, opts)
+  if (res.ok) {
+    const parsed = parseNodeHealth(res.json, baseUrl)
+    if (parsed) return parsed
+  }
+  if (res.online && (res.status === 404 || res.status === 405)) {
+    const dev = await requestJson('/v1/dev/health', { method: 'GET' }, opts)
+    if (dev.ok && dev.json && typeof dev.json === 'object') {
+      const rec = dev.json as Record<string, unknown>
+      if (rec.ok !== false) {
+        const brand = normalizeNodeBrand(rec.service) ?? normalizeNodeBrand(rec.brand) ?? 'hanzo'
+        return {
+          online: true,
+          ok: true,
+          base_url: baseUrl,
+          brand,
+          service: serviceForBrand(brand),
+          brand_label: brandDisplayName(brand),
+          version: toStringOrNull(rec.version) || undefined,
+          chain: normalizeChainHealth(rec.chain),
+        }
+      }
+    }
+  }
+  return {
+    online: false,
+    ok: false,
+    base_url: baseUrl,
+    brand: 'hanzo',
+    service: 'hanzod',
+    brand_label: 'Hanzo',
+    error: res.error,
+  }
+}
+
 /** Query live `hanzod` status, runtimes, active models, memory, and pulls (`GET /v1/engine/status`). */
 export async function fetchNodeStatus(opts: NodeRequestOptions = {}): Promise<NodeStatus> {
   const baseUrl = getHanzodUrl(opts.baseUrl)
@@ -495,6 +722,9 @@ export async function fetchNodeStatus(opts: NodeRequestOptions = {}): Promise<No
     .map(normalizePull)
   const rawStatus = toStringOrNull(body.status)
   const status: NodeStatus['status'] = rawStatus === 'running' ? 'running' : 'idle'
+  const detectedBrand =
+    normalizeNodeBrand(body.service) ?? normalizeNodeBrand(body.brand) ?? undefined
+  const chain = normalizeChainHealth(body.chain)
 
   return {
     online: true,
@@ -523,6 +753,11 @@ export async function fetchNodeStatus(opts: NodeRequestOptions = {}): Promise<No
         : undefined,
     runtimes,
     active_pulls: activePulls,
+    brand: detectedBrand,
+    service: detectedBrand ? serviceForBrand(detectedBrand) : undefined,
+    brand_label: detectedBrand ? brandDisplayName(detectedBrand) : undefined,
+    version: toStringOrNull(body.version) || undefined,
+    chain,
   }
 }
 

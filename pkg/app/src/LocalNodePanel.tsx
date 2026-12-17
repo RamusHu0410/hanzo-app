@@ -10,19 +10,25 @@ import {
 import { type LocalAccelerator } from './lib/local'
 import {
   CANONICAL_NODE_RUNTIMES,
+  brandDisplayName,
   cancelNodePull,
+  fetchNodeHealth,
   fetchNodeModels,
   fetchNodePulls,
   fetchNodeRuntimes,
   fetchNodeStatus,
   formatBytes,
+  formatNodeBrandBadge,
   getHanzodUrl,
+  groupChainsByBrand,
   loadNodeModel,
   rollbackNodeModel,
+  serviceForBrand,
   startNodePull,
   subscribeNodeEvents,
   unloadNodeModel,
   type NodeEventSnapshot,
+  type NodeHealth,
   type NodeModel,
   type NodePull,
   type NodeRuntime,
@@ -140,6 +146,7 @@ export function LocalNodePanel({
   authorizedCyber = false,
 }: LocalNodePanelProps) {
   const resolvedUrl = useMemo(() => getHanzodUrl(baseUrl), [baseUrl])
+  const [health, setHealth] = useState<NodeHealth | null>(null)
   const [status, setStatus] = useState<NodeStatus | null>(null)
   const [runtimes, setRuntimes] = useState<NodeRuntime[]>([])
   const [defaultRuntime, setDefaultRuntime] = useState<string>('hanzo-engine')
@@ -167,13 +174,15 @@ export function LocalNodePanel({
   const refresh = useCallback(
     async (silent = false) => {
       if (!silent) setRefreshing(true)
-      const [st, rt, md, pl] = await Promise.all([
+      const [hl, st, rt, md, pl] = await Promise.all([
+        fetchNodeHealth(reqOpts),
         fetchNodeStatus(reqOpts),
         fetchNodeRuntimes(reqOpts),
         fetchNodeModels(reqOpts),
         fetchNodePulls(reqOpts),
       ])
       if (!mountedRef.current) return
+      setHealth(hl)
       setStatus(st)
       setRuntimes(rt.runtimes.length ? rt.runtimes : st.runtimes)
       setDefaultRuntime(rt.default_runtime || st.default_runtime || 'hanzo-engine')
@@ -260,12 +269,23 @@ export function LocalNodePanel({
     [runtimes, defaultRuntime],
   )
 
-  const online = Boolean(status?.online)
-  const statusLabel = !status
+  const activeBrand = health?.online ? health.brand : (status?.brand ?? 'hanzo')
+  const activeService = health?.online ? health.service : (status?.service ?? serviceForBrand(activeBrand))
+  const activeBrandLabel = health?.online ? health.brand_label : brandDisplayName(activeBrand)
+  const activeBadge = formatNodeBrandBadge(activeBrand, activeService)
+  const activeVersion = (health?.online ? health.version : undefined) ?? status?.version
+  const activeChain = (health?.online ? health.chain : undefined) ?? status?.chain
+  const chainGroups = useMemo(
+    () => groupChainsByBrand(activeChain?.chains ?? []),
+    [activeChain],
+  )
+
+  const online = Boolean(status?.online || health?.online)
+  const statusLabel = !status && !health
     ? 'Checking'
-    : !status.online
+    : !online
       ? 'Offline'
-      : status.status === 'running'
+      : status?.status === 'running'
         ? 'Running'
         : 'Idle'
 
@@ -283,12 +303,12 @@ export function LocalNodePanel({
       return
     }
     setPullInput('')
-    setNotice(`Queued ${repo} on shared hanzod node`)
+    setNotice(`Queued ${repo} on shared ${activeService} node`)
     if (res.data) {
       setPulls((prev) => mergePulls(prev, [res.data!]))
     }
     void refresh(true)
-  }, [pullInput, pullSubmitting, reqOpts, refresh])
+  }, [pullInput, pullSubmitting, reqOpts, refresh, activeService])
 
   const handleCancelPull = useCallback(
     async (repo: string) => {
@@ -377,13 +397,13 @@ export function LocalNodePanel({
         setError(res.error || `Failed to pull ${entry.name}`)
         return
       }
-      setNotice(`Queued ${entry.name} (${entry.recommendedQuant?.quantization ?? entry.variant.defaultQuantization}) on shared hanzod node`)
+      setNotice(`Queued ${entry.name} (${entry.recommendedQuant?.quantization ?? entry.variant.defaultQuantization}) on shared ${activeService} node`)
       if (res.data) {
         setPulls((prev) => mergePulls(prev, [res.data!]))
       }
       void refresh(true)
     },
-    [pullSubmitting, reqOpts, refresh],
+    [pullSubmitting, reqOpts, refresh, activeService],
   )
 
   const handleRollbackZen7 = useCallback(
@@ -423,15 +443,32 @@ export function LocalNodePanel({
       p={pad}
       gap={gap}
     >
-      {/* Header: Single OS-wide hanzod node status */}
+      {/* Header: Single OS-wide tri-brand node (`hanzod` | `luxd` | `zood`) status */}
       <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
         <XStack items="center" gap="$2" minW={0}>
           <Cpu size={16} aria-hidden />
           <YStack minW={0}>
-            <XStack items="center" gap="$2">
+            <XStack items="center" gap="$2" flexWrap="wrap">
               <Text fontSize="$3" fontWeight="600" color="$ink">
-                Hanzo Node
+                {`${activeBrandLabel} Node`}
               </Text>
+              {health?.online || status?.service ? (
+                <Box
+                  data-slot={`${dataSlot}-brand`}
+                  data-brand={activeBrand}
+                  data-service={activeService}
+                  px="$2"
+                  py="$0.5"
+                  rounded="$10"
+                  borderWidth={1}
+                  borderColor="$edge"
+                  bg="$raised"
+                >
+                  <Text fontSize="$1" fontWeight="500" color="$ink">
+                    {activeVersion ? `${activeBadge} · v${activeVersion}` : activeBadge}
+                  </Text>
+                </Box>
+              ) : null}
               <Box
                 data-slot={`${dataSlot}-status`}
                 px="$2"
@@ -485,8 +522,46 @@ export function LocalNodePanel({
             Local node offline
           </Text>
           <Text fontSize="$1" color="$soft">
-            Start hanzod on {resolvedUrl} to share local models, runtimes, and downloads across Web, Desktop, Dev, Bot, Team, and IDE.
+            Start hanzod, luxd, or zood on {resolvedUrl} to share local models, runtimes, and co-validated networks across Web, Desktop, Dev, Bot, Team, and IDE.
           </Text>
+        </YStack>
+      ) : null}
+
+      {/* Co-Validated Networks (Hanzo / Lux / Zoo) */}
+      {chainGroups.length > 0 ? (
+        <YStack gap="$1.5" data-slot={`${dataSlot}-chains`}>
+          <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
+            <Text fontSize="$1" fontWeight="600" color="$soft">
+              {`Co-Validated Networks (${activeChain?.chain_count ?? activeChain?.chains.length ?? 0})`}
+            </Text>
+            {activeChain && activeChain.peers_expected > 0 ? (
+              <Text fontSize="$1" color="$soft">
+                {`${activeChain.peers_connected}/${activeChain.peers_expected} peers`}
+              </Text>
+            ) : null}
+          </XStack>
+          <XStack gap="$1.5" flexWrap="wrap">
+            {chainGroups.map((group) => (
+              <YStack
+                key={group.brand}
+                data-slot={`${dataSlot}-chain-group-${group.brand}`}
+                gap="$0.5"
+                px="$2.5"
+                py="$1.5"
+                rounded="$3"
+                borderWidth={1}
+                borderColor="$edge"
+                bg="$raised"
+              >
+                <Text fontSize="$1" fontWeight="600" color="$ink">
+                  {`${group.label} (${group.chains.length})`}
+                </Text>
+                <Text fontSize="$1" color="$soft">
+                  {group.chains.map((c) => `${c.network} · ${c.chain_id}`).join(' / ')}
+                </Text>
+              </YStack>
+            ))}
+          </XStack>
         </YStack>
       ) : null}
 
