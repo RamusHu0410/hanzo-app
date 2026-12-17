@@ -547,7 +547,7 @@ export function Setup({ go }: { go?: (address: string) => void } = {}) {
 
         {open ? (
           <>
-          {/* Interactive 3-step progress bar: click any segment to jump directly to Step 1, 2, or 3 */}
+          {/* Interactive 3-slit horizontal progress bar: click any slit to jump directly to Step 1, 2, or 3 */}
           <XStack gap="$1" width="100%">
             <Box
               render="button"
@@ -555,8 +555,8 @@ export function Setup({ go }: { go?: (address: string) => void } = {}) {
               aria-current={activeStep === 1 ? 'step' : undefined}
               onClick={() => setStep(1)}
               flex={1}
-              height={6}
-              rounded={3}
+              height={3}
+              rounded={0}
               borderWidth={0}
               bg={githubDone ? GOOD : activeStep === 1 ? '$ink' : '$edge'}
               hoverStyle={{ opacity: 0.85 }}
@@ -569,8 +569,8 @@ export function Setup({ go }: { go?: (address: string) => void } = {}) {
               aria-current={activeStep === 2 ? 'step' : undefined}
               onClick={() => setStep(2)}
               flex={1}
-              height={6}
-              rounded={3}
+              height={3}
+              rounded={0}
               borderWidth={0}
               bg={slackDone ? GOOD : activeStep === 2 ? '$ink' : '$edge'}
               hoverStyle={{ opacity: 0.85 }}
@@ -583,8 +583,8 @@ export function Setup({ go }: { go?: (address: string) => void } = {}) {
               aria-current={activeStep === 3 ? 'step' : undefined}
               onClick={() => setStep(3)}
               flex={1}
-              height={6}
-              rounded={3}
+              height={3}
+              rounded={0}
               borderWidth={0}
               bg={pluginDone ? GOOD : activeStep === 3 ? '$ink' : '$edge'}
               hoverStyle={{ opacity: 0.85 }}

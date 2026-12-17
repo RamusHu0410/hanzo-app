@@ -112,16 +112,16 @@ export function Bar({
       aria-label={said || t('Progress')}
     >
       <XStack
-        height={4}
+        height={3}
         width="100%"
-        rounded="$10"
+        rounded={0}
         bg="$edge"
         overflow="hidden"
       >
         {/* No fill at all when the extent is unknown. The track alone, beside
             the phase, reads as "going" — a sliver at zero reads as "stuck". */}
         {known ? (
-          <YStack height={4} width={`${p.pct}%`} rounded="$10" bg="$ink" />
+          <YStack height={3} width={`${p.pct}%`} rounded={0} bg="$ink" />
         ) : null}
       </XStack>
 

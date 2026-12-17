@@ -438,11 +438,69 @@ const FIELD = {
  * centred, under the focused pages' one bar (`Header`) once someone is signed
  * in. "Signing you in" stands alone.
  */
-function Page({ label, children }: { label: string; children: ReactNode }) {
-  const { isAuthenticated } = useIam()
+function TopProgressSlits({ value, label }: { value: number; label: string }) {
+  const pct = Math.max(0, Math.min(100, value))
   return (
-    <YStack position="fixed" inset={0} z={SHEET} overflowY="auto" bg="var(--background)" role="region" aria-label={label}>
-      {isAuthenticated ? <Header /> : null}
+    <XStack
+      data-slot="onboarding-top-progress"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+      position="fixed"
+      t={0}
+      l={0}
+      r={0}
+      z={SHEET + 1}
+      gap={4}
+      width="100%"
+      pointerEvents="none"
+    >
+      {[0, 1, 2].map((i) => {
+        const fill = Math.max(0, Math.min(100, Math.round((pct * 3 - i * 100) * 100) / 100))
+        return (
+          <View key={i} flex={1} height={3} bg="$edge" rounded={0} overflow="hidden" data-slot="progress-segment">
+            <View
+              height="100%"
+              bg="$ink"
+              rounded={0}
+              style={{ width: `${fill}%`, transition: 'width 260ms cubic-bezier(0.16, 1, 0.3, 1)' }}
+            />
+          </View>
+        )
+      })}
+    </XStack>
+  )
+}
+
+function Page({
+  label,
+  hideChrome = false,
+  progress,
+  children,
+}: {
+  label: string
+  hideChrome?: boolean
+  progress?: number
+  children: ReactNode
+}) {
+  const { isAuthenticated } = useIam()
+  const { t } = useI18n()
+  return (
+    <YStack
+      position="fixed"
+      inset={0}
+      width="100vw"
+      height="100dvh"
+      z={SHEET}
+      overflowY="auto"
+      bg="var(--background)"
+      role="region"
+      aria-label={label}
+    >
+      {typeof progress === 'number' ? <TopProgressSlits value={progress} label={t('Onboarding progress')} /> : null}
+      {isAuthenticated && !hideChrome ? <Header /> : null}
       <YStack pt={TOP} px={20} pb={48}>
         {children}
       </YStack>
@@ -1767,7 +1825,7 @@ function Start({
   if (step === 'plan' && founded) return <Plan org={founded} members={[founded]} seats={1 + sent.filter((s) => s.link).length} setup />
 
   return (
-    <Page label={t('Create your team')}>
+    <Page label={t('Create your team')} hideChrome progress={step === 'name' ? 33 : 67}>
       <Column>
         {step === 'name' ? (
           <YStack render="form" {...{ onSubmit: create }}>
@@ -1954,7 +2012,7 @@ function Plan({
         ? t('1 seat at {price} a month is {total}.', { price: money(each, locale), total })
         : t('{seats} seats at {price} a month is {total}.', { seats, price: money(each, locale), total })
   return (
-    <Page label={t('Choose your plan')}>
+    <Page label={t('Choose your plan')} hideChrome={setup} progress={setup ? 100 : undefined}>
       <Column>
         {setup ? <Step at={3} of={3} /> : null}
         <Heading
