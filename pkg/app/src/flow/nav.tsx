@@ -1,5 +1,5 @@
 import type { RailLink } from '@hanzo/ui/chat'
-import { BookOpen, CalendarClock, History, LayoutTemplate, Plus, Workflow } from 'lucide-react'
+import { BookOpen, CalendarClock, History, LayoutTemplate, ListChecks, Plus, Workflow } from 'lucide-react'
 import { flowPath, type FlowView } from './types'
 
 const NEW_ID = 'new'
@@ -55,6 +55,13 @@ export function flowNav(
           active: activeView === 'templates',
           icon: <LayoutTemplate size={16} aria-hidden />,
           onPress: () => move(flowPath('templates')),
+        },
+        {
+          id: 'ops',
+          label: t('Operations'),
+          active: activeView === 'ops',
+          icon: <ListChecks size={16} aria-hidden />,
+          onPress: () => move(flowPath('ops')),
         },
       ],
     },

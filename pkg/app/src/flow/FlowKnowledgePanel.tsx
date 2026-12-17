@@ -225,12 +225,11 @@ export function FlowKnowledgePanel({ orgId }: { orgId?: string | null }) {
             borderWidth={1}
             borderColor="var(--border-strong)"
           >
-            <YStack width={8} height={8} rounded={999} bg="var(--state-online)" />
-            <Text fontSize="$1" fontWeight="500" color="$ink" fontFamily="$mono">
-              Hanzo Enso — {embeddingModel}
-            </Text>
             <Text fontSize="$1" color="$quiet">
-              {t('Active via Hanzo IAM')}
+              {t('Embedding model')}
+            </Text>
+            <Text fontSize="$1" fontWeight="500" color="$ink" fontFamily="$mono">
+              {embeddingModel}
             </Text>
           </XStack>
 

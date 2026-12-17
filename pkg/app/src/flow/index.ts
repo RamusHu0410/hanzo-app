@@ -1,5 +1,8 @@
 export { FlowPane, default } from './FlowPane'
 export { flowNav } from './nav'
+export { FlowOps, flowOpsLabel } from './ops/FlowOps'
+export { ServiceMark } from './ops/ServiceMark'
+export { GAPS, flowClient, type FlowClient, type Gap, type GapId } from './contract'
 export { FlowCanvas } from './FlowCanvas'
 export { FlowInspector } from './FlowInspector'
 export { FlowKnowledgePanel } from './FlowKnowledgePanel'
@@ -65,6 +68,7 @@ export {
   CRON_PRESETS,
   EMBEDDING_MODELS,
   FLOW_COMPONENT_CATALOG,
+  FLOW_OPS_SCREENS,
   FLOW_MODELS,
   FLOW_NODE_CATEGORIES,
   FLOW_STUDIO_URL,
@@ -74,6 +78,7 @@ export {
   createNodeId,
   describeCron,
   flowMcpSlug,
+  flowOpsPath,
   flowPath,
   isEmbeddingNode,
   isKnowledgeIngestionNode,
@@ -95,6 +100,7 @@ export {
   type FlowNodeConfig,
   type FlowNodeKind,
   type FlowNodeSubtype,
+  type FlowOpsScreen,
   type FlowPortId,
   type FlowPortSpec,
   type FlowPosition,

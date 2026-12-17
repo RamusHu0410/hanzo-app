@@ -10,8 +10,8 @@ export interface Mounted {
   done(): Promise<void>
 }
 
-/** A frame mounted in the document, and the kit's animations given time to settle. */
-export async function mount(): Promise<Mounted> {
+/** A frame mounted in the document, in the dark theme or the light one, and the kit's animations given time to settle. */
+export async function mount(theme: 'dark' | 'light' = 'dark'): Promise<Mounted> {
   const box = document.createElement('div')
   document.body.append(box)
   const root: Root = createRoot(box)
@@ -19,7 +19,7 @@ export async function mount(): Promise<Mounted> {
     box,
     draw: (node) =>
       act(async () => {
-        root.render(createElement(GuiProvider as never, { config: monochrome, defaultTheme: 'dark' } as never, node))
+        root.render(createElement(GuiProvider as never, { config: monochrome, defaultTheme: theme } as never, node))
         await new Promise((r) => setTimeout(r, 120))
       }),
     done: () =>

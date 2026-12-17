@@ -3,7 +3,11 @@
  * schedule/cron utilities, topological ordering, and Playground session types.
  */
 
-export type FlowView = 'canvas' | 'knowledge' | 'scheduled' | 'runs' | 'templates'
+export type FlowView = 'canvas' | 'knowledge' | 'scheduled' | 'runs' | 'templates' | 'ops'
+
+/** The Flow operations screens (`flow/ops`), each at `/flow/ops/<screen>`. */
+export const FLOW_OPS_SCREENS = ['inbox', 'runs', 'triggers', 'install', 'ledger'] as const
+export type FlowOpsScreen = (typeof FLOW_OPS_SCREENS)[number]
 
 export type FlowNodeCategory =
   | 'Input & Output'
@@ -318,6 +322,10 @@ export interface FlowRouteState {
   view: FlowView
   flowId: string | null
   createNew: boolean
+  /** Which operations screen, when `view` is `ops`. There `flowId` is the durable flow in view, or null for none. */
+  ops?: FlowOpsScreen
+  /** The run an operations screen opens on, when the address names one. */
+  runId?: string | null
 }
 
 export interface FlowComponentSpec {
@@ -991,6 +999,24 @@ export function flowPath(sub?: string): string {
   return !clean || clean === 'canvas' || clean === 'flows' ? '/flow' : `/flow/${clean}`
 }
 
+/** Stands in the address for "no flow chosen", so a run can still follow it. */
+const NO_FLOW = '-'
+
+/** An operations screen's address: `/flow/ops/<screen>[/<flow>[/<run>]]`. */
+export function flowOpsPath(screen: FlowOpsScreen, flowId?: string | null, runId?: string | null): string {
+  const flow = flowId ? encodeURIComponent(flowId) : runId ? NO_FLOW : ''
+  return `/flow/ops/${screen}${flow ? `/${flow}` : ''}${runId ? `/${encodeURIComponent(runId)}` : ''}`
+}
+
+const segment = (raw: string | undefined): string | null => {
+  if (!raw || raw === NO_FLOW) return null
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
 export function parseFlowRoute(pathname: string): FlowRouteState {
   const clean = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
   if (clean === '/flow' || clean === '/') {
@@ -1016,6 +1042,11 @@ export function parseFlowRoute(pathname: string): FlowRouteState {
   }
   if (seg === 'templates' || seg === 'gallery') {
     return { view: 'templates', flowId: null, createNew: false }
+  }
+  if (seg === 'ops') {
+    const [, screen, flow, run] = rest.split('/')
+    const ops = FLOW_OPS_SCREENS.find((s) => s === (screen ?? '').toLowerCase()) ?? 'inbox'
+    return { view: 'ops', flowId: segment(flow), createNew: false, ops, runId: segment(run) }
   }
   return { view: 'canvas', flowId: decodeURIComponent(first ?? ''), createNew: false }
 }

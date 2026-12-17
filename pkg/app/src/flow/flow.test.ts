@@ -24,6 +24,7 @@ import {
   FLOW_MODELS,
   FLOW_NODE_CATEGORIES,
   flowMcpSlug,
+  flowOpsPath,
   flowPath,
   isModelExecutionNode,
   isStickyNoteNode,
@@ -133,6 +134,23 @@ describe('Flow Studio schema, catalog, templates, and strict invariants', () => 
     expect(flowPath('knowledge')).toBe('/flow/knowledge')
     expect(flowPath('scheduled')).toBe('/flow/scheduled')
     expect(flowPath('runs')).toBe('/flow/runs')
+  })
+
+  test('an operations screen, its flow and its run live in the address and read back the same', () => {
+    expect(parseFlowRoute('/flow/ops')).toEqual({ view: 'ops', flowId: null, createNew: false, ops: 'inbox', runId: null })
+    expect(parseFlowRoute('/flow/ops/runs')).toEqual({ view: 'ops', flowId: null, createNew: false, ops: 'runs', runId: null })
+    // A screen this build does not know opens the inbox rather than a blank pane.
+    expect(parseFlowRoute('/flow/ops/nonsense').ops).toBe('inbox')
+    expect(flowOpsPath('inbox')).toBe('/flow/ops/inbox')
+    expect(flowOpsPath('triggers', 'flow_1')).toBe('/flow/ops/triggers/flow_1')
+    expect(flowOpsPath('runs', 'flow_1', 'run_9')).toBe('/flow/ops/runs/flow_1/run_9')
+    // A run with no flow chosen keeps its place; an id with a slash or a space survives the trip.
+    expect(flowOpsPath('runs', null, 'run_9')).toBe('/flow/ops/runs/-/run_9')
+    expect(parseFlowRoute('/flow/ops/runs/-/run_9')).toMatchObject({ ops: 'runs', flowId: null, runId: 'run_9' })
+    const odd = flowOpsPath('ledger', 'acme/flow 1', 'run#2')
+    expect(parseFlowRoute(odd)).toMatchObject({ view: 'ops', ops: 'ledger', flowId: 'acme/flow 1', runId: 'run#2' })
+    // An operations address is never read as a canvas flow called "ops".
+    expect(parseFlowRoute('/flow/ops/install/flow_1').view).toBe('ops')
   })
 
   test('builds canonical Streamable HTTP MCP config with hanzo-<slug> naming and Hanzo IAM Bearer auth', () => {

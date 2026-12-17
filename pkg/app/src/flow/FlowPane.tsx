@@ -15,6 +15,7 @@ import {
   Download,
   History,
   LayoutTemplate,
+  ListChecks,
   Loader2,
   MessageSquare,
   Pause,
@@ -50,6 +51,8 @@ import { FlowMcpDrawer } from './FlowMcpDrawer'
 import { FlowPalette } from './FlowPalette'
 import { FlowPlayground } from './FlowPlayground'
 import { FlowStepIo } from './FlowStepIo'
+import { FlowOps } from './ops/FlowOps'
+import { ServiceMark } from './ops/ServiceMark'
 import {
   createBlankFlow,
   describeTemplateMeta,
@@ -566,6 +569,7 @@ export function FlowPane({
     { id: 'scheduled', label: t('Scheduled'), routeSub: 'scheduled', Icon: CalendarClock },
     { id: 'runs', label: t('Runs'), routeSub: 'runs', Icon: History },
     { id: 'templates', label: t('Templates'), routeSub: 'templates', Icon: LayoutTemplate },
+    { id: 'ops', label: t('Operations'), routeSub: 'ops', Icon: ListChecks },
   ]
 
   return (
@@ -629,23 +633,7 @@ export function FlowPane({
         </XStack>
 
         <XStack items="center" gap="$2" flexWrap="wrap">
-          <XStack
-            data-slot="flow-cloud-status"
-            items="center"
-            gap="$1.5"
-            px="$2.5"
-            py="$1"
-            rounded="$10"
-            bg="var(--surface-card)"
-            borderWidth={1}
-            borderColor="$edge"
-            $max-lg={{ display: 'none' }}
-          >
-            <YStack width={7} height={7} rounded={999} bg="var(--state-online)" />
-            <Text fontSize="$1" color="$soft" fontFamily="$mono" numberOfLines={1}>
-              Hanzo Enso (api.hanzo.ai/v1) · LLMs + zen-embedding-3 Active via Hanzo IAM
-            </Text>
-          </XStack>
+          <ServiceMark />
 
           {route.view === 'canvas' && activeFlow ? (
             <>
@@ -741,7 +729,9 @@ export function FlowPane({
       </XStack>
 
       {/* Main view body */}
-      {route.view === 'canvas' && activeFlow ? (
+      {route.view === 'ops' ? (
+        <FlowOps screen={route.ops ?? 'inbox'} flowId={route.flowId} runId={route.runId} onNavigate={navigate} />
+      ) : route.view === 'canvas' && activeFlow ? (
         <YStack flex={1} minW={0} minH={0} position="relative">
           <XStack flex={1} minW={0} minH={0} $max-lg={{ flexDirection: 'column' }}>
             {/* Collapsible left Component Palette + Flows switcher */}
