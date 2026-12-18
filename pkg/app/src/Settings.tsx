@@ -67,6 +67,7 @@ const GROUPS: Group[] = [
       { id: 'referrals', label: phrase('Referrals & Rewards') },
       { id: 'usage', label: phrase('Usage') },
       { id: 'machines', label: phrase('Linked machines') },
+      { id: 'leaderboard', label: phrase('Leaderboard') },
       { id: 'capabilities', label: phrase('Capabilities'), note: phrase('What a model may reach for on your behalf.') },
       { id: 'privacy', label: phrase('Privacy'), href: site('/legal/privacy') },
       { id: 'dev', label: 'Hanzo Dev', product: true, href: dev() },
@@ -171,13 +172,15 @@ const PATH_TO_ROW: Readonly<Record<string, string>> = {
   '/settings/rewards': 'referrals',
   '/settings/machines': 'machines',
   '/settings/sources': 'machines',
+  '/settings/leaderboard': 'leaderboard',
+  '/leaderboard': 'leaderboard',
   '/settings/ai/models': 'model',
 }
 
 /** Whether a pathname names an in-app Settings route when the host delegates `/settings*` to `<App />`. */
 export function isSettingsPath(pathname: string): boolean {
   const clean = (pathname.split(/[?#]/)[0] || '/').replace(/\/+$/, '') || '/'
-  return clean === '/settings' || clean.startsWith('/settings/') || clean === '/account/billing' || clean === '/account/usage'
+  return clean === '/settings' || clean.startsWith('/settings/') || clean === '/account/billing' || clean === '/account/usage' || clean === '/leaderboard'
 }
 
 /** Which Settings row id a pathname opens. */

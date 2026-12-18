@@ -29,6 +29,7 @@ import { administers, Credits, label, Plan, Title, useChoice } from '@hanzo/dev/
 import { Catalog } from './Directory'
 import { Packs } from './Packs'
 import { Machines } from './Machines'
+import { BenchmarkLeaderboard } from './BenchmarkLeaderboard'
 import { stays } from './Account'
 import { money, payPage, payUrl, topUpAmountUrl } from './lib/pay'
 import { api, iam } from './lib/api'
@@ -89,6 +90,7 @@ function Pane({ id, note }: { id: string; note?: string }) {
   if (id === 'referrals') return <Referrals />
   if (id === 'usage') return <Usage />
   if (id === 'machines') return <Machines />
+  if (id === 'leaderboard') return <BenchmarkLeaderboard />
   if (id === 'model') return <Model />
   if (id === 'models') return <Served />
   if (id === 'agent') return <AgentSettings />

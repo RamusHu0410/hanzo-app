@@ -452,7 +452,7 @@ function TopProgressSlits({ value, label }: { value: number; label: string }) {
       t={0}
       l={0}
       r={0}
-      z={SHEET + 1}
+      z={'calc(var(--z-modal) + 11)' as `var(--${string})`}
       gap={4}
       width="100%"
       pointerEvents="none"
@@ -465,7 +465,8 @@ function TopProgressSlits({ value, label }: { value: number; label: string }) {
               height="100%"
               bg="$ink"
               rounded={0}
-              style={{ width: `${fill}%`, transition: 'width 260ms cubic-bezier(0.16, 1, 0.3, 1)' }}
+              width={`${fill}%`}
+              $platform-web={{ transition: 'width 260ms cubic-bezier(0.16, 1, 0.3, 1)' }}
             />
           </View>
         )

@@ -8,6 +8,8 @@ import { App } from '@hanzo/app/App'
 import { DevOpenRoute, isDevOpenPath } from '@hanzo/app/DevOpen'
 import { PublicSigningView } from '@hanzo/app/esign/SignerStudio'
 import { parsePublicSignPath } from '@hanzo/app/esign/api'
+import { BenchmarkShareCard } from '@hanzo/app/BenchmarkLeaderboard'
+import { parseBenchmarkSharePath } from '@hanzo/app/lib/benchmarks'
 import { AppErrorBoundary } from '@hanzo/app/FeedbackDialog'
 import { OAuthReturnRoute } from '@hanzo/app/OAuthReturnRoute'
 import { resolveI18nAccount, resolveI18nUserId } from '@hanzo/app/lib/i18n-account'
@@ -394,6 +396,26 @@ function OssShell() {
         apiBase={endpoints.apiOrigin}
         onNavigate={(to) => router.push(to)}
       />
+    )
+  }
+
+  const benchShareId = parseBenchmarkSharePath(pathname)
+  if (benchShareId) {
+    return (
+      <AppErrorBoundary
+        apiBase={endpoints.apiOrigin}
+        resetKey={pathname}
+        onHome={() => router.replace('/')}
+      >
+        <YStack flex={1} height="100dvh" bg="$background">
+          <BenchmarkShareCard
+            id={benchShareId}
+            apiBase={endpoints.apiOrigin}
+            onBack={() => router.push('/settings/leaderboard')}
+            onLinkGpu={() => router.push('/settings/machines')}
+          />
+        </YStack>
+      </AppErrorBoundary>
     )
   }
 
