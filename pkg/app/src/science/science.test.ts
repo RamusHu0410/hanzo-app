@@ -633,7 +633,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
           JSON.stringify({
             activityId: b.activityId,
             runId: b.runId,
-            activityType: b.activityType,
+            type: b.activityType,
             taskQueue: b.taskQueue,
             status: 'ACTIVITY_TASK_STATE_SCHEDULED',
             attempt: 1,
@@ -733,6 +733,22 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     })
     expect(fanout).toHaveLength(2)
     expect(fanout.map((f) => f.taskQueue)).toEqual(['gpu:evo', 'gpu:dgx'])
+
+    const device = {
+      targets: 'dgx', activityType: 'hanzod.run', command: 'hostname',
+      deviceResources: { memoryGiB: 4, diskGiB: 8 },
+    }
+    const [queued] = await dispatchResearchActivities(device)
+    expect(queued).toMatchObject({
+      taskQueue: 'queue:dgx.p3', activityType: 'hanzod.run',
+      input: { target_machine: 'dgx', memory_gb: 4, disk_gb: 8, sync_cloud: false },
+    })
+    for (const targets of ['any', '', 'gpu-jobs', 'dgx,evo', 'gpu:dgx']) {
+      await expect(dispatchResearchActivities({ ...device, targets })).rejects.toThrow('one linked host')
+    }
+    await expect(dispatchResearchActivities({
+      ...device, deviceResources: { memoryGiB: 0, diskGiB: 1 },
+    })).rejects.toThrow('whole GiB')
 
     const canceled = await cancelWorkflowActivity(fanout[0]!.activityId, fanout[0]!.runId)
     expect(canceled.status).toBe('ACTIVITY_TASK_STATE_CANCELED')
