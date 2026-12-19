@@ -3,6 +3,7 @@ import { page, place, resume, SCIENCE, science } from '../lib/host'
 import { wordmark } from '../where'
 import {
   buildResearchSummary,
+  buildShootoutLeaderboard,
   cancelWorkflowActivity,
   compareRuns,
   configureHanzodWorker,
@@ -10,13 +11,17 @@ import {
   deleteSchedule,
   describeSchedule,
   dispatchResearchActivities,
+  extractRunMetrics,
   fetchAndVerifyArtifact,
   filePreregistration,
+  listExpectedRuns,
   listExperiments,
   listLinkedMachines,
   listOpportunities,
   listRuns,
   listSchedules,
+  listSciencePrograms,
+  parseScientistBy,
   pauseSchedule,
   probeHanzodState,
   resumeSchedule,
@@ -65,6 +70,42 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+  })
+
+
+  test('separates equal run IDs in different projects and stops repeated cursors', async () => {
+    const runs = [
+      { id: 'same', project: 'one', benchmark: 'x', measures: [{ metric: 'success', value: null }] },
+      { id: 'same', project: 'two', benchmark: 'x', measures: [{ metric: 'success', value: 0 }] },
+    ]
+    let calls = 0
+    globalThis.fetch = vi.fn(async () => {
+      calls++
+      return new Response(JSON.stringify({ data: runs, next: 'unchanged' }), { status: 200 })
+    }) as typeof fetch
+    const rows = await listRuns({ maxPages: 10 })
+    expect(calls).toBe(2)
+    expect(rows.map((r) => r.project).sort()).toEqual(['one', 'two'])
+    expect(rows.find((r) => r.project === 'one')?.measures).toHaveLength(0)
+    expect(rows.find((r) => r.project === 'two')?.measures?.[0]?.value).toBe(0)
+  })
+
+  test('an incomplete 100% pilot cannot outrank completed work or merge effort settings', () => {
+    const actor = { schema: 'scientist/v1', agent_id: 'a', model: 'm', harness: 'tool' }
+    const trials = ['low', 'medium', 'high'].map((effort, i) => ({
+      id: 'trial-' + i,
+      benchmark: 'gpqa_diamond',
+      by: JSON.stringify({ ...actor, reasoning_effort: effort }),
+      completion: i === 2 ? 'complete' : 'partial',
+      measures: [{ category: 'all', metric: 'accuracy', value: i === 2 ? 0.5 : 1 }],
+    }))
+    const board = buildShootoutLeaderboard(trials)
+    expect(board).toHaveLength(3)
+    expect(board[0]).toMatchObject({ reasoningEffort: 'high', totalRuns: 1, completeRuns: 1 })
+    expect(board[1]?.bestGpqaPct).toBeNull()
+    expect(board[2]?.bestGpqaPct).toBeNull()
+    expect(parseScientistBy(trials[1]?.by)).toMatchObject({ reasoningEffort: 'medium' })
+    expect(parseScientistBy(JSON.stringify({ ...actor, schema: 'other' })).kind).toBe('plain')
   })
 
   test('registers /science and all 7 sub-routes (including /science/evolution/:appId) cleanly across Web & Desktop', () => {
@@ -765,5 +806,131 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
       },
     })
     expect(receivedEvents).toEqual(['activity.completed:job-sse-1'])
+  })
+
+  test('parses scientist/v1 attribution, separates completed and partial work, loads expected-runs and degrades gracefully on 503 /v1/science/programs', async () => {
+    const agentABy = JSON.stringify({
+      schema: 'scientist/v1',
+      agent_id: 'agent-alpha',
+      model: 'model-a',
+      harness: 'cli',
+      protocol: 'attribution-v1',
+    })
+    const agentBBy = JSON.stringify({
+      schema: 'scientist/v1',
+      agent_id: 'agent-beta',
+      model: 'model-b',
+      harness: 'ide',
+      protocol: 'attribution-v1',
+    })
+
+    expect(parseScientistBy(agentABy)).toMatchObject({
+      kind: 'scientist/v1',
+      key: 'agent-alpha/model-a',
+      harness: 'cli',
+      protocol: 'attribution-v1',
+    })
+    expect(parseScientistBy('plain-runner')).toMatchObject({
+      kind: 'plain',
+      label: 'plain-runner',
+    })
+    expect(parseScientistBy('')).toMatchObject({
+      kind: 'unattributed',
+      label: 'Unattributed',
+    })
+
+    const leaderboard = buildShootoutLeaderboard([
+      {
+        id: 'run-alpha-1',
+        benchmark: 'bench.aime_2025',
+        by: agentABy,
+        completion: 'complete',
+        when: '2026-12-18T22:00:00Z',
+        ended: '2026-12-18T22:10:00Z',
+        measures: [
+          { category: 'aime_2025', metric: 'best_pass1_pct', value: 88.5, n: 26, of: 30 },
+          { category: 'all', metric: 'delta_vs_baseline_pp', value: 12.4 },
+          { category: 'all', metric: 'rss_gb', value: 16.2 },
+          { category: 'all', metric: 'kv_cache_gb', value: 2.1 },
+          { category: 'all', metric: 'ttft_ms', value: 95 },
+          { category: 'all', metric: 'tok_per_sec', value: 84.5 },
+          { category: 'safety', metric: 'calign_leak', value: 0 },
+        ],
+      },
+      {
+        id: 'run-beta-1',
+        benchmark: 'bench.gpqa_diamond',
+        by: agentBBy,
+        completion: 'partial',
+        when: '2026-12-18T23:00:00Z',
+        measures: [{ category: 'all', metric: 'accuracy', value: 0.78 }],
+      },
+      { id: 'run-plain', benchmark: 'bench.misc', by: 'host-1', completion: 'complete' },
+    ])
+
+    expect(leaderboard).toHaveLength(2)
+    expect(leaderboard[0]).toMatchObject({
+      key: 'agent-alpha/model-a',
+      totalRuns: 1,
+      completeRuns: 1,
+      bestAimePct: 88.5,
+      bestDeltaPp: 12.4,
+    })
+    expect(leaderboard[1]).toMatchObject({
+      key: 'agent-beta/model-b',
+      partialRuns: 1,
+      bestGpqaPct: null,
+    })
+
+    const extracted = extractRunMetrics({
+      id: 'run-m',
+      benchmark: 'bench.aime_2025',
+      measures: [
+        { category: 'all', metric: 'host_sum_rss_mib', value: 2048 },
+        { category: 'all', metric: 'calign_leak', value: 0 },
+      ],
+    })
+    expect(extracted.rssGb).toBeCloseTo(2, 2)
+    expect(extracted.calignLeak).toBe(0)
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/research/expected-runs')) {
+        return new Response(
+          JSON.stringify({
+            total: 1,
+            complete: 0,
+            missing: 1,
+            unresolved: 0,
+            data: [
+              {
+                project: 'default',
+                run_id: 'exp-run-1',
+                study: 'study-1',
+                benchmark: 'bench.aime_2025',
+                candidate: 'sha256:1234',
+                revision: 'original',
+                planned_by: 'user-1',
+                planned_at: '2026-12-18T22:00:00Z',
+                status: 'missing',
+                detail: 'pending execution',
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/v1/science/programs')) {
+        return new Response(JSON.stringify({ detail: 'service unavailable' }), { status: 503 })
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    }) as typeof fetch
+
+    const expected = await listExpectedRuns()
+    expect(expected.missing).toBe(1)
+    expect(expected.data[0]?.run_id).toBe('exp-run-1')
+
+    const programs = await listSciencePrograms()
+    expect(programs).toEqual({ available: false, programs: [] })
   })
 })

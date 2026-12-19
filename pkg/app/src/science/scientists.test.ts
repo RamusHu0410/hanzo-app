@@ -78,3 +78,10 @@ test('a hypothesis is registered, running, or carries its verdict; newest first'
   ])
   expect(rows[0]).toMatchObject({ study: 'zen.aime', runs: 1 })
 })
+
+test('a matching run ID in another project does not supply evidence', () => {
+  const separate = { ...art('r', 'evidence'), project: 'peer' }
+  expect(evidenceOf(run({ project: 'team' }), [separate]).items).toBe(false)
+  expect(evidenceOf(run({ project: 'peer' }), [separate]).items).toBe(true)
+  expect(evidenceOf(run({ project: 'peer', id: 's' }), [separate]).items).toBe(false)
+})

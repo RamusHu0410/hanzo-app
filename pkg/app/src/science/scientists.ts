@@ -46,7 +46,11 @@ export function evidenceOf(run: RunRecord, artifacts: readonly ArtifactRecord[] 
   const build = Boolean(run.commit)
   const n = (run.answered ?? 0) > 0 || (run.measures ?? []).some((m) => (m.n ?? 0) > 0)
   const score = runStats(run).complete && (run.measures ?? []).some((m) => Number.isFinite(m.value))
-  const items = artifacts.some((a) => ITEM_KINDS.has(a.kind) || a.media_type === 'application/x-ndjson')
+  const items = artifacts.some((a) =>
+    a.run_id === run.id &&
+    (a.project || 'default') === (run.project || 'default') &&
+    (ITEM_KINDS.has(a.kind) || a.media_type === 'application/x-ndjson'),
+  )
   const missing = (['build', 'n', 'score', 'items'] as const).filter((k) => !{ build, n, score, items }[k])
   return { build, n, score, items, full: missing.length === 0, missing }
 }

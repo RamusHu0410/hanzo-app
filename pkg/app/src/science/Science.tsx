@@ -10,6 +10,7 @@ import {
   Cpu,
   FlaskConical,
   Globe,
+  Radio,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react'
@@ -30,6 +31,7 @@ import {
   listBenchmarks,
   listArtifacts,
   listClaims,
+  listExpectedRuns,
   listExperiments,
   listFleetWorkers,
   listHypotheses,
@@ -37,6 +39,7 @@ import {
   listOpportunities,
   listRuns,
   listSchedules,
+  listSciencePrograms,
   listStudies,
   listWorkflowActivities,
   probeHanzodState,
@@ -67,6 +70,7 @@ import {
   type CloudLeaseInfo,
   type ClaimRecord,
   type HypothesisRecord,
+  type ExpectedRunsSummary,
   type ExperimentRecord,
   type FleetWorker,
   type HanzodConnectionSnapshot,
@@ -76,10 +80,26 @@ import {
   type ResearchSummaryData,
   type RunRecord,
   type ScheduleRecord,
+  type ScienceProgramsState,
   type ScienceTab,
   type StudyRecord,
   type WorkflowActivity,
 } from './types'
+
+const EMPTY_EXPECTED_RUNS: ExpectedRunsSummary = {
+  total: 0,
+  complete: 0,
+  missing: 0,
+  unresolved: 0,
+  data: [],
+}
+
+const EMPTY_PROGRAMS: ScienceProgramsState = {
+  available: false,
+  programs: [],
+}
+
+const LIVE_WATCH_INTERVAL_MS = 10_000
 
 const EMPTY_SUMMARY: ResearchSummaryData = {
   activeRuns: 0,
@@ -160,6 +180,9 @@ export function Science({
   const [studies, setStudies] = useState<StudyRecord[]>([])
   const [benchmarks, setBenchmarks] = useState<BenchmarkRecord[]>([])
   const [runs, setRuns] = useState<RunRecord[]>([])
+  const [expectedRuns, setExpectedRuns] = useState<ExpectedRunsSummary>(EMPTY_EXPECTED_RUNS)
+  const [sciencePrograms, setSciencePrograms] = useState<ScienceProgramsState>(EMPTY_PROGRAMS)
+  const [liveWatch, setLiveWatch] = useState(true)
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([])
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>([])
   const [leases, setLeases] = useState<CloudLeaseInfo[]>([])
@@ -235,6 +258,7 @@ export function Science({
 
   const [queueTime, setQueueTime] = useState<number | null>(null)
   const [queueStale, setQueueStale] = useState(false)
+  const refreshController = useRef<AbortController | null>(null)
   const queueSeq = useRef(0)
   const refreshQueue = useCallback(async (signal: AbortSignal) => {
     const seq = ++queueSeq.current
@@ -258,27 +282,17 @@ export function Science({
     }
   }, [])
 
-  useEffect(() => {
-    if (activeTab !== 'overview' && activeTab !== 'machines') return
-    const ctl = new AbortController()
-    let busy = false
-    const timer = setInterval(async () => {
-      if (busy || document.hidden) return
-      busy = true
-      await refreshQueue(ctl.signal)
-      busy = false
-    }, 30000)
-    return () => { clearInterval(timer); ctl.abort() }
-  }, [activeTab, refreshQueue])
-
   const refreshAll = useCallback(
     async (silent = false) => {
-      if (!silent) setRefreshing(true)
-      setError(null)
+      if (silent && refreshController.current) return
+      refreshController.current?.abort()
       const ctl = new AbortController()
+      refreshController.current = ctl
+      if (!silent) setRefreshing(true)
       try {
         const localWorker = await checkHanzodOnly(ctl.signal)
-        const [stRows, bmRows, expRows, actRows, leaseRows, hypRows, claimRows, artifactRows] = await Promise.all([
+        if (ctl.signal.aborted) return
+        const [stRows, bmRows, expRows, actRows, leaseRows, hypRows, claimRows, artifactRows, expectedSummary, programsState] = await Promise.all([
           listStudies(undefined, ctl.signal).catch(() => [] as StudyRecord[]),
           listBenchmarks(undefined, ctl.signal).catch(() => [] as BenchmarkRecord[]),
           listExperiments({ includeHistoricalRetracted: true, signal: ctl.signal }).catch(
@@ -288,15 +302,22 @@ export function Science({
           listActiveCloudLeases(['default'], ctl.signal).catch(() => [] as CloudLeaseInfo[]),
           listHypotheses(undefined, ctl.signal).catch(() => [] as HypothesisRecord[]),
           listClaims(undefined, ctl.signal).catch(() => [] as ClaimRecord[]),
-          listArtifacts().catch(() => [] as ArtifactRecord[]),
+          listArtifacts(undefined, undefined, ctl.signal).catch(() => [] as ArtifactRecord[]),
+          listExpectedRuns(undefined, ctl.signal).catch(() => null),
+          listSciencePrograms(ctl.signal).catch(() => EMPTY_PROGRAMS),
         ])
 
+        if (ctl.signal.aborted) return
+        setExpectedRuns((previous) => expectedSummary ?? { ...previous, unavailable: true })
+        setSciencePrograms(programsState)
         const [runRows, machineRows] = await Promise.all([
           listRuns({
             includeLocalHanzod: Boolean(localWorker),
             localOrigin: resolveLocalHanzodOrigin(),
+            maxPages: 10,
+            requireCloud: true,
             signal: ctl.signal,
-          }).catch(() => [] as RunRecord[]),
+          }),
           listLinkedMachines({
             localWorker,
             leases: leaseRows,
@@ -304,6 +325,7 @@ export function Science({
           }).catch(() => [] as LinkedMachine[]),
         ])
 
+        if (ctl.signal.aborted) return
         const [opRows, summaryData] = await Promise.all([
           listOpportunities({
             studies: stRows,
@@ -323,6 +345,8 @@ export function Science({
           }),
         ])
 
+        if (ctl.signal.aborted) return
+        setError(null)
         setStudies(stRows)
         setBenchmarks(bmRows)
         setExperiments(expRows)
@@ -335,10 +359,16 @@ export function Science({
         setOpportunities(opRows)
         setSummary(summaryData)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (!ctl.signal.aborted) {
+          setError(e instanceof Error ? e.message : String(e))
+          setExpectedRuns((previous) => ({ ...previous, unavailable: true }))
+        }
       } finally {
-        setInitialLoading(false)
-        setRefreshing(false)
+        if (refreshController.current === ctl) {
+          refreshController.current = null
+          setInitialLoading(false)
+          setRefreshing(false)
+        }
       }
     },
     [checkHanzodOnly, refreshQueue],
@@ -346,7 +376,62 @@ export function Science({
 
   useEffect(() => {
     void refreshAll()
+    return () => {
+      refreshController.current?.abort()
+      refreshController.current = null
+    }
   }, [refreshAll])
+
+  // Ten-second ticks only refresh the visible operational data. A full
+  // snapshot reconciles metadata once a minute. Never overlap requests.
+  useEffect(() => {
+    if (!liveWatch) return
+    let tick = 0
+    let active: AbortController | undefined
+    const timer = setInterval(async () => {
+      if (document.hidden || refreshController.current) return
+      if (++tick % 6 === 0) {
+        void refreshAll(true)
+        return
+      }
+      if (!['overview', 'studies', 'schedules', 'machines'].includes(activeTab)) return
+      const ctl = new AbortController()
+      active = ctl
+      refreshController.current = ctl
+      const operationsOnly = activeTab === 'machines' || activeTab === 'schedules'
+      try {
+        const [freshRuns, expected] = await Promise.all([
+          operationsOnly ? undefined : listRuns({
+            includeLocalHanzod: hanzod.mode === 'connected',
+            localOrigin: resolveLocalHanzodOrigin(),
+            maxPages: 10,
+            requireCloud: true,
+            signal: ctl.signal,
+          }),
+          operationsOnly ? undefined : listExpectedRuns(undefined, ctl.signal).catch(() => null),
+          refreshQueue(ctl.signal),
+        ])
+        if (ctl.signal.aborted || operationsOnly) return
+        if (freshRuns) setRuns(freshRuns)
+        setExpectedRuns((previous) => expected ?? { ...previous, unavailable: true })
+        setError(null)
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          setExpectedRuns((previous) => ({ ...previous, unavailable: true }))
+          setError(e instanceof Error ? e.message : String(e))
+          ctl.abort()
+        }
+      } finally {
+        if (refreshController.current === ctl) refreshController.current = null
+        active = undefined
+      }
+    }, LIVE_WATCH_INTERVAL_MS)
+    return () => {
+      clearInterval(timer)
+      active?.abort()
+      if (active && refreshController.current === active) refreshController.current = null
+    }
+  }, [activeTab, liveWatch, hanzod.mode, refreshAll, refreshQueue])
 
   // Automatic Desktop `hanzod` reconnect loop when `hanzod` restarts (preserves session & active view state)
   useEffect(() => {
@@ -474,6 +559,15 @@ export function Science({
             >
               <Globe size={14} aria-hidden />
               {t('Publish')}
+            </Button>
+            <Button
+              size="sm"
+              variant={liveWatch ? 'outline' : 'ghost'}
+              data-slot="science-live-watch-toggle"
+              onPress={() => setLiveWatch((v) => !v)}
+            >
+              <Radio size={14} aria-hidden />
+              {liveWatch ? t('Live Watch: 10s') : t('Live Watch: Off')}
             </Button>
             <Button
               size="sm"
@@ -714,6 +808,10 @@ export function Science({
           serving={serving}
           opportunities={opportunities}
           machines={machines}
+          runs={runs}
+          studies={studies}
+          expectedRuns={expectedRuns}
+          sciencePrograms={sciencePrograms}
           onNavigateTab={navigateTab}
           onInspectExperiment={(exp) => {
             setInspectExp(exp)

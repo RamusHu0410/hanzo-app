@@ -544,4 +544,117 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     expect(gates?.textContent).toContain('0/2 qualified')
     expect(gates?.textContent).toContain('Held-out factual recall')
   })
+
+  test('renders Live Watch 10s toggle, /v1/science/programs, agent activity, Expected Runs, and Live Runs Explorer', async () => {
+    let offline = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/science/programs')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'prog-core', name: 'Core Research Program', charter: 'Verification & routing quality.' },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/v1/research/expected-runs')) {
+        if (offline) return new Response('Unavailable', { status: 503 })
+        return new Response(
+          JSON.stringify({
+            total: 1,
+            complete: 0,
+            missing: 1,
+            unresolved: 0,
+            data: [
+              {
+                project: 'default',
+                run_id: 'expected-gate-run-01',
+                study: 'study-alpha',
+                benchmark: 'bench.aime_2025',
+                candidate: 'sha256:abcdef0123456789',
+                revision: 'original',
+                planned_by: 'operator-1',
+                planned_at: '2026-12-18T22:00:00Z',
+                status: 'missing',
+                detail: 'awaiting completion',
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/v1/research/runs')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                project: 'default',
+                id: 'live-shootout-run-01',
+                study: 'study-alpha',
+                benchmark: 'bench.aime_2025',
+                system: 'candidate-a',
+                completion: 'complete',
+                visibility: 'private',
+                when: '2026-12-18T23:55:00Z',
+                ended: '2026-12-18T23:59:00Z',
+                by: JSON.stringify({
+                  schema: 'scientist/v1',
+                  agent_id: 'scientist-a',
+                  model: 'model-v1',
+                  reasoning_effort: 'medium',
+                  harness: 'cli',
+                  protocol: 'attribution-v1',
+                }),
+                measures: [
+                  { category: 'aime_2025', metric: 'best_pass1_pct', value: 90, n: 27, of: 30 },
+                  { category: 'all', metric: 'delta_vs_baseline_pp', value: 14.2 },
+                ],
+                notes: 'Verified full-split run with zero regressions.',
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    }) as typeof fetch
+
+    at = await mount()
+    await at.draw(createElement(Science, { desktopHint: false }))
+    await new Promise((r) => setTimeout(r, 150))
+
+    expect(document.querySelector('[data-slot="science-live-watch-toggle"]')?.textContent).toContain('Live Watch: 10s')
+    expect(document.querySelector('[data-slot="science-programs-panel"]')?.textContent).toContain('Core Research Program')
+    expect(document.querySelector('[data-slot="science-shootout-leaderboard"]')?.textContent).toContain('scientist-a/model-v1')
+    expect(document.querySelector('[data-slot="science-expected-runs"]')?.textContent).toContain('expected-gate-run-01')
+    const agents = document.querySelector('[data-slot="science-shootout-leaderboard"]')!
+    expect(agents.textContent).toContain('medium')
+    expect(agents.textContent).not.toContain('90%')
+    expect(agents.textContent).not.toContain('14.2')
+    const activity = agents.querySelector<HTMLElement>('[data-slot^="shootout-row-"]')!
+    activity.click()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(activity.getAttribute('aria-pressed')).toBe('true')
+    const runRow = document.querySelector('[data-slot="live-run-row-live-shootout-run-01"]') as HTMLElement | null
+    expect(runRow).not.toBeNull()
+    runRow?.click()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(document.querySelector('[data-slot="live-run-detail-drawer"]')?.textContent).toContain(
+      'Verified full-split run with zero regressions.',
+    )
+    const refresh = document.querySelector<HTMLElement>('[data-slot="science-refresh"]')!
+    offline = true
+    refresh.click()
+    // The transport retries a 503 twice before marking the data stale.
+    await vi.waitFor(() => {
+      const gate = document.querySelector('[data-slot="science-expected-runs"]')!
+      expect(gate.textContent).toContain('Unable to refresh expected runs')
+      expect(gate.textContent).toContain('expected-gate-run-01')
+    }, { timeout: 3600 })
+    ;(document.querySelector('[data-slot="science-live-watch-toggle"]') as HTMLElement).click()
+    await new Promise((r) => setTimeout(r, 60))
+    expect(document.querySelector('[data-slot="science-live-watch-toggle"]')?.textContent).toContain('Off')
+  })
 })

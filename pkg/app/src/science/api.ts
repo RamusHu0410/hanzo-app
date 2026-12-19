@@ -11,11 +11,14 @@ import {
   resolveTaskQueue,
   sha256CanonicalJson,
   sha256HexBytes,
+  type AgentShootoutRow,
   type ArtifactRecord,
   type BenchmarkRecord,
   type CloudLeaseInfo,
   type ComparisonResult,
   type EvidenceRecord,
+  type ExpectedRunRecord,
+  type ExpectedRunsSummary,
   type ExperimentMeta,
   type ExperimentRecord,
   type ExperimentVersionRecord,
@@ -26,9 +29,13 @@ import {
   type OpportunityAxis,
   type OpportunityItem,
   type ResearchSummaryData,
+  type RunMetricHighlights,
   type RunRecord,
   type ScheduleRecentAction,
   type ScheduleRecord,
+  type ScienceProgramRecord,
+  type ScienceProgramsState,
+  type ScientistAttribution,
   type StudyRecord,
   type VerdictClass,
   type VerifiedArtifactBlob,
@@ -506,24 +513,27 @@ export async function listBenchmarks(project?: string, signal?: AbortSignal): Pr
   })
 }
 
-/** `GET /v1/research/runs` serves pages of at most 200; a listing reads up to 5 of them (1000 runs). */
+/** `GET /v1/research/runs` serves pages of at most 200; defaults to 5 pages (1,000 runs), overridable via `maxPages`. */
 const RUNS_PAGE = 200
 const RUNS_PAGES = 5
 
 async function listCloudRuns(
   query: Record<string, string | undefined>,
   signal?: AbortSignal,
+  maxPages = RUNS_PAGES,
 ): Promise<unknown[]> {
   const rows: unknown[] = []
+  const seen = new Set<string>()
   let cursor: string | undefined
-  for (let page = 0; page < RUNS_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const out = await requestScienceJson<{ data?: unknown[]; next?: unknown }>('/v1/research/runs', {
       query: { ...query, limit: RUNS_PAGE, cursor },
       signal,
     })
     rows.push(...asArr(out.data))
     cursor = asStr(out.next) || undefined
-    if (!cursor) break
+    if (!cursor || seen.has(cursor)) break
+    seen.add(cursor)
   }
   return rows
 }
@@ -536,6 +546,8 @@ export async function listRuns(
     project?: string
     includeLocalHanzod?: boolean
     localOrigin?: string
+    maxPages?: number
+    requireCloud?: boolean
     signal?: AbortSignal
   } = {},
 ): Promise<RunRecord[]> {
@@ -548,7 +560,11 @@ export async function listRuns(
         project: params.project,
       },
       params.signal,
-    ).catch(() => [] as unknown[]),
+      params.maxPages ?? RUNS_PAGES,
+    ).catch((error) => {
+      if (params.requireCloud) throw error
+      return [] as unknown[]
+    }),
     params.includeLocalHanzod ? listLocalHanzodRuns(params.localOrigin) : Promise.resolve([]),
   ])
 
@@ -557,8 +573,12 @@ export async function listRuns(
     const r = asObj(raw)
     const id = asStr(r.id)
     if (!id) continue
-    byId.set(id, {
-      project: asStr(r.project, 'default'),
+    const project = asStr(r.project) || 'default'
+    const key = JSON.stringify([project, id])
+    // A repeated cursor can redeliver a row. Preserve the newest page.
+    if (byId.has(key)) continue
+    byId.set(key, {
+      project,
       id,
       benchmark: asStr(r.benchmark),
       split: asStr(r.split),
@@ -583,7 +603,7 @@ export async function listRuns(
       ended: asStr(r.ended),
       by: asStr(r.by),
       completion: asStr(r.completion, 'unknown'),
-      measures: asArr(r.measures).map((m): MeasurePoint => {
+      measures: asArr(r.measures).filter((m) => Number.isFinite(asObj(m).value)).map((m): MeasurePoint => {
         const mo = asObj(m)
         return {
           category: asStr(mo.category),
@@ -606,12 +626,429 @@ export async function listRuns(
   }
 
   for (const lr of localRuns) {
-    if (lr.id && !byId.has(lr.id)) {
-      byId.set(lr.id, lr)
+    const key = JSON.stringify([lr.project || 'default', lr.id])
+    if (lr.id && !byId.has(key)) byId.set(key, lr)
+  }
+
+  return sortRunsNewestFirst([...byId.values()])
+}
+
+export function sortRunsNewestFirst(runs: readonly RunRecord[]): RunRecord[] {
+  return [...runs].sort((a, b) => {
+    const ta = Date.parse(a.when || a.ended || '')
+    const tb = Date.parse(b.when || b.ended || '')
+    const aValid = !Number.isNaN(ta)
+    const bValid = !Number.isNaN(tb)
+    if (aValid && bValid && tb !== ta) return tb - ta
+    if (aValid !== bValid) return aValid ? -1 : 1
+    return a.id.localeCompare(b.id)
+  })
+}
+
+export async function listExpectedRuns(
+  project?: string,
+  signal?: AbortSignal,
+): Promise<ExpectedRunsSummary> {
+  const out = await requestScienceJson<Record<string, unknown>>('/v1/research/expected-runs', {
+    query: { project },
+    signal,
+  })
+  const data: ExpectedRunRecord[] = asArr(out.data).map((raw) => {
+    const r = asObj(raw)
+    return {
+      project: asStr(r.project, 'default'),
+      run_id: asStr(r.run_id),
+      study: asStr(r.study),
+      benchmark: asStr(r.benchmark),
+      candidate: asStr(r.candidate),
+      revision: asStr(r.revision, 'original'),
+      planned_by: asStr(r.planned_by),
+      planned_at: asStr(r.planned_at),
+      status: asStr(r.status, 'unknown'),
+      detail: asStr(r.detail),
+    }
+  })
+  return {
+    total: typeof out.total === 'number' ? out.total : data.length,
+    complete: typeof out.complete === 'number' ? out.complete : data.filter((d) => d.status === 'complete').length,
+    missing: typeof out.missing === 'number' ? out.missing : data.filter((d) => d.status === 'missing').length,
+    unresolved:
+      typeof out.unresolved === 'number'
+        ? out.unresolved
+        : data.filter((d) => d.status !== 'complete' && d.status !== 'missing').length,
+    data,
+  }
+}
+
+export async function listSciencePrograms(signal?: AbortSignal): Promise<ScienceProgramsState> {
+  try {
+    const out = await requestScienceJson<unknown>('/v1/science/programs', { signal })
+    const obj = asObj(out)
+    const rawList = Array.isArray(out)
+      ? out
+      : Array.isArray(obj.data)
+        ? obj.data
+        : Array.isArray(obj.programs)
+          ? obj.programs
+          : []
+    const programs: ScienceProgramRecord[] = rawList
+      .map((item) => {
+        const p = asObj(item)
+        const id = asStr(p.id || p.slug || p.name)
+        return {
+          id,
+          name: asStr(p.name || p.title, id),
+          owner: asStr(p.owner) || undefined,
+          charter: asStr(p.charter || p.description || p.summary) || undefined,
+          status: asStr(p.status) || undefined,
+          studiesCount:
+            typeof p.studies_count === 'number'
+              ? p.studies_count
+              : typeof p.studiesCount === 'number'
+                ? p.studiesCount
+                : undefined,
+          surfaces: Array.isArray(p.surfaces) ? p.surfaces.map(String) : undefined,
+        }
+      })
+      .filter((p) => p.id.length > 0)
+    return { available: true, programs }
+  } catch {
+    return { available: false, programs: [] }
+  }
+}
+
+function trimVal(v: unknown): string {
+  if (typeof v === 'string') return v.trim()
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  return ''
+}
+
+export function parseScientistBy(rawBy?: string | null): ScientistAttribution {
+  const raw = (rawBy ?? '').trim()
+  if (!raw) {
+    return {
+      kind: 'unattributed',
+      key: 'unattributed',
+      label: 'Unattributed',
+      agentId: '',
+      model: '',
+      modelRevision: '',
+      reasoningEffort: '',
+      harness: '',
+      harnessRevision: '',
+      protocol: '',
+      trial: '',
+      mcpVersion: '',
+      cliVersion: '',
+      source: '',
+      raw: '',
+    }
+  }
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const schema = trimVal(parsed.schema)
+        const agentId = trimVal(parsed.agent_id)
+        const model = trimVal(parsed.model)
+        const modelRevision = trimVal(parsed.model_revision)
+        const reasoningEffort = trimVal(parsed.reasoning_effort)
+        const harness = trimVal(parsed.harness)
+        const harnessRevision = trimVal(parsed.harness_revision)
+        const protocol = trimVal(parsed.protocol)
+        const trial = trimVal(parsed.trial)
+        const mcpVersion = trimVal(parsed.mcp_version)
+        const cliVersion = trimVal(parsed.cli_version)
+        const source = trimVal(parsed.source)
+        if (schema === 'scientist/v1' && (agentId || harness || model)) {
+          const idPart = agentId || harness || 'unknown-agent'
+          const modelPart = model || 'unspecified'
+          const key = `${idPart}/${modelPart}`
+          return {
+            kind: 'scientist/v1',
+            key,
+            label: key,
+            agentId: idPart,
+            model: modelPart,
+            modelRevision,
+            reasoningEffort,
+            harness: harness || idPart,
+            harnessRevision,
+            protocol,
+            trial,
+            mcpVersion,
+            cliVersion,
+            source,
+            raw,
+          }
+        }
+      }
+    } catch {
+      /* fall through to plain attribution */
+    }
+  }
+  return {
+    kind: 'plain',
+    key: `plain:${raw}`,
+    label: raw,
+    agentId: raw,
+    model: '',
+    modelRevision: '',
+    reasoningEffort: '',
+    harness: '',
+    harnessRevision: '',
+    protocol: '',
+    trial: '',
+    mcpVersion: '',
+    cliVersion: '',
+    source: 'plain',
+    raw,
+  }
+}
+
+function toPercent(value: number, metric: string): number {
+  const m = metric.toLowerCase()
+  if (m.includes('pct') || m.includes('percent')) return value
+  if (value >= 0 && value <= 1) return value * 100
+  return value
+}
+
+function maxOpt(cur: number | null, next: number | null): number | null {
+  if (next === null || !Number.isFinite(next)) return cur
+  if (cur === null || !Number.isFinite(cur)) return next
+  return next > cur ? next : cur
+}
+
+function isAccMetric(metric: string): boolean {
+  const m = metric.toLowerCase()
+  return (
+    m === 'accuracy' ||
+    m === 'acc' ||
+    m === 'accuracy_pct' ||
+    m === 'best_pass1_pct' ||
+    m === 'pass1' ||
+    m === 'pass1_pct' ||
+    m === 'pass@1' ||
+    m.endsWith('.accuracy') ||
+    m.endsWith('_accuracy') ||
+    m.endsWith('_accuracy_pct') ||
+    m.endsWith('_pass1_pct')
+  )
+}
+
+export function extractRunMetrics(run: RunRecord): RunMetricHighlights {
+  const bench = (run.benchmark ?? '').toLowerCase()
+  const measures = Array.isArray(run.measures) ? run.measures : []
+
+  let aimePct: number | null = null
+  let gpqaPct: number | null = null
+  let lcbPct: number | null = null
+  let accuracyPct: number | null = null
+  let deltaPp: number | null = null
+  let rssGb: number | null = null
+  let kvCacheGb: number | null = null
+  let ttftMs: number | null = null
+  let tokPerSec: number | null = null
+  let calignLeak: number | null = null
+  let brandBleed: number | null = null
+  let speedupX: number | null = null
+
+  for (const m of measures) {
+    if (!m || typeof m.value !== 'number' || !Number.isFinite(m.value)) continue
+    const cat = (m.category ?? '').toLowerCase()
+    const met = (m.metric ?? '').toLowerCase()
+    const combined = `${cat}:${met}`
+
+    if (isAccMetric(met)) {
+      const pct = toPercent(m.value, met)
+      if (cat.includes('aime') || met.includes('aime') || ((!cat || cat === 'all') && bench.includes('aime'))) {
+        aimePct = maxOpt(aimePct, pct)
+      }
+      if (cat.includes('gpqa') || met.includes('gpqa') || ((!cat || cat === 'all') && bench.includes('gpqa'))) {
+        gpqaPct = maxOpt(gpqaPct, pct)
+      }
+      if (
+        cat.includes('livecode') ||
+        cat.includes('lcb') ||
+        met.includes('livecode') ||
+        met.includes('lcb') ||
+        ((!cat || cat === 'all') && (bench.includes('livecode') || bench.includes('lcb')))
+      ) {
+        lcbPct = maxOpt(lcbPct, pct)
+      }
+      if (cat === 'all' || cat === '' || cat === 'overall' || accuracyPct === null) {
+        accuracyPct = maxOpt(accuracyPct, pct)
+      }
+    }
+
+    if (met.includes('delta_vs_baseline') || met === 'delta_pp' || met === 'gain_pp') {
+      const v = met.includes('pp') || Math.abs(m.value) > 1 ? m.value : m.value * 100
+      deltaPp = maxOpt(deltaPp, v)
+    }
+
+    if (met === 'rss_gb' || met.endsWith('_rss_gb')) {
+      rssGb = rssGb === null ? m.value : Math.max(rssGb, m.value)
+    } else if (met.includes('rss_mib') || met.includes('rss_mb')) {
+      const gb = m.value / 1024
+      rssGb = rssGb === null ? gb : Math.max(rssGb, gb)
+    }
+
+    if (met === 'kv_cache_gb' || met.endsWith('_kv_cache_gb')) {
+      kvCacheGb = kvCacheGb === null ? m.value : Math.max(kvCacheGb, m.value)
+    } else if (met.includes('kv_cache_mib') || met.includes('kv_cache_mb')) {
+      const gb = m.value / 1024
+      kvCacheGb = kvCacheGb === null ? gb : Math.max(kvCacheGb, gb)
+    }
+
+    if (met === 'ttft_ms' || met.endsWith('_ttft_ms')) {
+      ttftMs = ttftMs === null ? m.value : Math.min(ttftMs, m.value)
+    }
+
+    if (met === 'tok_per_sec' || met.endsWith('_tok_per_sec') || met === 'tokens_per_sec') {
+      tokPerSec = maxOpt(tokPerSec, m.value)
+    }
+
+    if (combined.includes('calign_leak') || met.includes('calign_leak')) {
+      calignLeak = calignLeak === null ? m.value : Math.max(calignLeak, m.value)
+    }
+
+    if (met.includes('bleed')) {
+      brandBleed = brandBleed === null ? m.value : Math.max(brandBleed, m.value)
+    }
+
+    if (met.includes('speedup')) {
+      speedupX = maxOpt(speedupX, m.value)
     }
   }
 
-  return [...byId.values()]
+  const chips: string[] = []
+  if (aimePct !== null) chips.push(`AIME ${aimePct.toFixed(1)}%`)
+  if (gpqaPct !== null) chips.push(`GPQA ${gpqaPct.toFixed(1)}%`)
+  if (lcbPct !== null) chips.push(`LCB ${lcbPct.toFixed(1)}%`)
+  if (chips.length === 0 && accuracyPct !== null) chips.push(`Acc ${accuracyPct.toFixed(1)}%`)
+  if (deltaPp !== null) chips.push(`${deltaPp >= 0 ? '+' : ''}${deltaPp.toFixed(1)} pp`)
+  if (tokPerSec !== null) chips.push(`${tokPerSec.toFixed(1)} tok/s`)
+  if (ttftMs !== null) chips.push(`TTFT ${Math.round(ttftMs)}ms`)
+  if (rssGb !== null) chips.push(`RSS ${rssGb.toFixed(1)}GB`)
+  if (kvCacheGb !== null) chips.push(`KV ${kvCacheGb.toFixed(1)}GB`)
+  if (calignLeak !== null) chips.push(`C_align ${calignLeak}`)
+  if (brandBleed !== null) chips.push(`Bleed ${brandBleed}`)
+  if (chips.length === 0 && speedupX !== null) chips.push(`${speedupX.toFixed(2)}×`)
+
+  return {
+    aimePct,
+    gpqaPct,
+    lcbPct,
+    accuracyPct,
+    deltaPp,
+    rssGb,
+    kvCacheGb,
+    ttftMs,
+    tokPerSec,
+    calignLeak,
+    brandBleed,
+    speedupX,
+    chips,
+  }
+}
+
+function newestTs(a: string, b: string): string {
+  if (!a) return b
+  if (!b) return a
+  const ta = Date.parse(a)
+  const tb = Date.parse(b)
+  if (!Number.isNaN(ta) && !Number.isNaN(tb)) return tb > ta ? b : a
+  return b > a ? b : a
+}
+
+/** Use the scientist's effort, distinct from the model-under-test's generation budget. */
+export function scientistFilterKey(attr: ScientistAttribution): string {
+  return JSON.stringify([attr.agentId, attr.model, attr.modelRevision, attr.harness,
+    attr.harnessRevision, attr.reasoningEffort])
+}
+
+/** Activity only. Scores across tasks, budgets, or splits have no common scale. */
+export function buildShootoutLeaderboard(runs: readonly RunRecord[]): AgentShootoutRow[] {
+  const byAgent = new Map<string, { row: AgentShootoutRow; protocols: Set<string> }>()
+
+  for (const run of runs) {
+    const attr = parseScientistBy(run.by)
+    if (attr.kind !== 'scientist/v1') continue
+
+    if (run.revision === 'retracted' || run.canonical === false) continue
+    const filterKey = scientistFilterKey(attr)
+    let entry = byAgent.get(filterKey)
+    if (!entry) {
+      entry = {
+        row: {
+          key: attr.key,
+          filterKey,
+          reasoningEffort: attr.reasoningEffort,
+          harnessRevision: attr.harnessRevision,
+          modelRevision: attr.modelRevision,
+          label: attr.label,
+          agentId: attr.agentId,
+          model: attr.model,
+          harness: attr.harness,
+          protocols: [],
+          totalRuns: 0,
+          completeRuns: 0,
+          partialRuns: 0,
+          otherRuns: 0,
+          bestAimePct: null,
+          bestGpqaPct: null,
+          bestLcbPct: null,
+          bestDeltaPp: null,
+          latestWhen: '',
+          latestRunId: '',
+        },
+        protocols: new Set<string>(),
+      }
+      byAgent.set(filterKey, entry)
+    }
+
+    const r = entry.row
+    r.totalRuns += 1
+    const comp = (run.completion ?? '').toLowerCase()
+    const unfinished = run.questions != null && run.questions > 0 && run.answered !== run.questions
+    if (comp === 'complete' && !unfinished) r.completeRuns += 1
+    else if (comp === 'partial' || unfinished) r.partialRuns += 1
+    else r.otherRuns += 1
+
+    if (attr.protocol) entry.protocols.add(attr.protocol)
+
+    // Compatibility for consumers of a single completed raw row. Clear the
+    // fields as soon as there is more than one possible source for a value.
+    const metrics = r.totalRuns === 1 && r.completeRuns === 1 ? extractRunMetrics(run) : null
+    r.bestAimePct = metrics?.aimePct ?? null
+    r.bestGpqaPct = metrics?.gpqaPct ?? null
+    r.bestLcbPct = metrics?.lcbPct ?? null
+    r.bestDeltaPp = metrics?.deltaPp ?? null
+
+    const ts = run.ended || run.when || ''
+    if (ts && newestTs(r.latestWhen, ts) === ts) {
+      r.latestWhen = ts
+      r.latestRunId = run.id
+    } else if (!r.latestRunId) {
+      r.latestRunId = run.id
+    }
+  }
+
+  const rows: AgentShootoutRow[] = []
+  for (const { row, protocols } of byAgent.values()) {
+    row.protocols = [...protocols].sort()
+    rows.push(row)
+  }
+
+  rows.sort((a, b) => {
+    if (b.completeRuns !== a.completeRuns) return b.completeRuns - a.completeRuns
+    if (b.totalRuns !== a.totalRuns) return b.totalRuns - a.totalRuns
+    const tsCmp = (b.latestWhen || '').localeCompare(a.latestWhen || '')
+    if (tsCmp !== 0) return tsCmp
+    return a.label.localeCompare(b.label)
+  })
+
+  return rows
 }
 
 export async function compareRuns(a: string, b: string, project?: string): Promise<ComparisonResult> {
@@ -973,9 +1410,10 @@ export async function listClaims(project?: string, signal?: AbortSignal): Promis
   })
 }
 
-export async function listArtifacts(runId?: string, project?: string): Promise<ArtifactRecord[]> {
+export async function listArtifacts(runId?: string, project?: string, signal?: AbortSignal): Promise<ArtifactRecord[]> {
   const out = await requestScienceJson<{ data?: unknown[] }>('/v1/research/artifacts', {
     query: { run: runId, project },
+    signal,
   })
   return asArr(out.data).map((raw) => {
     const a = asObj(raw)
