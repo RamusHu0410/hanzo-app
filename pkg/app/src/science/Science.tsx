@@ -41,6 +41,7 @@ import {
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
 import { MachinesTab } from './MachinesTab'
+import { QueueWatch } from './QueueWatch'
 import { OverviewTab } from './OverviewTab'
 import { SchedulesTab } from './SchedulesTab'
 import { ServingTab } from './ServingTab'
@@ -214,6 +215,42 @@ export function Science({
     [isDesktop],
   )
 
+  const [queueTime, setQueueTime] = useState<number | null>(null)
+  const [queueStale, setQueueStale] = useState(false)
+  const queueSeq = useRef(0)
+  const refreshQueue = useCallback(async (signal: AbortSignal) => {
+    const seq = ++queueSeq.current
+    try {
+      const [jobs, entries] = await Promise.all([
+        listWorkflowActivities('gpu-jobs', 50, signal),
+        listSchedules('gpu-jobs', signal),
+      ])
+      if (seq === queueSeq.current && !signal.aborted) {
+        setActivities(jobs)
+        setSchedules(entries)
+        setQueueTime(Date.now())
+        setQueueStale(false)
+      }
+      return jobs
+    } catch {
+      if (seq === queueSeq.current && !signal.aborted) setQueueStale(true)
+      return []
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeTab !== 'overview' && activeTab !== 'machines') return
+    const ctl = new AbortController()
+    let busy = false
+    const timer = setInterval(async () => {
+      if (busy || document.hidden) return
+      busy = true
+      await refreshQueue(ctl.signal)
+      busy = false
+    }, 30000)
+    return () => { clearInterval(timer); ctl.abort() }
+  }, [activeTab, refreshQueue])
+
   const refreshAll = useCallback(
     async (silent = false) => {
       if (!silent) setRefreshing(true)
@@ -221,14 +258,13 @@ export function Science({
       const ctl = new AbortController()
       try {
         const localWorker = await checkHanzodOnly(ctl.signal)
-        const [stRows, bmRows, expRows, actRows, schRows, leaseRows] = await Promise.all([
+        const [stRows, bmRows, expRows, actRows, leaseRows] = await Promise.all([
           listStudies(undefined, ctl.signal).catch(() => [] as StudyRecord[]),
           listBenchmarks(undefined, ctl.signal).catch(() => [] as BenchmarkRecord[]),
           listExperiments({ includeHistoricalRetracted: true, signal: ctl.signal }).catch(
             () => [] as ExperimentRecord[],
           ),
-          listWorkflowActivities('gpu-jobs', 50, ctl.signal).catch(() => [] as WorkflowActivity[]),
-          listSchedules('gpu-jobs', ctl.signal).catch(() => [] as ScheduleRecord[]),
+          refreshQueue(ctl.signal),
           listActiveCloudLeases(['default'], ctl.signal).catch(() => [] as CloudLeaseInfo[]),
         ])
 
@@ -270,8 +306,6 @@ export function Science({
         setRuns(runRows)
         setLeases(leaseRows)
         setMachines(machineRows)
-        setActivities(actRows)
-        setSchedules(schRows)
         setOpportunities(opRows)
         setSummary(summaryData)
       } catch (e) {
@@ -281,7 +315,7 @@ export function Science({
         setRefreshing(false)
       }
     },
-    [checkHanzodOnly],
+    [checkHanzodOnly, refreshQueue],
   )
 
   useEffect(() => {
@@ -617,6 +651,11 @@ export function Science({
             {t('Loading Hanzo Science workspace…')}
           </Text>
         </YStack>
+      ) : null}
+
+      {!initialLoading && (activeTab === 'overview' || activeTab === 'machines') ? (
+        <QueueWatch jobs={activities} schedules={schedules} runs={runs}
+          stale={queueStale} refreshed={queueTime} navigate={navigateTab} />
       ) : null}
 
       {!initialLoading && activeTab === 'overview' ? (

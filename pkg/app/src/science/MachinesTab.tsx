@@ -29,8 +29,10 @@ import type {
   WorkflowActivity,
 } from './types'
 
+import { workerThreshold } from './queue'
+
 function shortStatus(raw: string): string {
-  return raw.replace(/^ACTIVITY_TASK_STATE_/, '') || 'SCHEDULED'
+  return raw.replace(/^ACTIVITY_TASK_STATE_/, '') || 'UNKNOWN'
 }
 
 export function MachinesTab({
@@ -53,7 +55,7 @@ export function MachinesTab({
   // Local hanzod worker configuration controls
   const [workerIdleOnly, setWorkerIdleOnly] = useState(localWorker?.when_idle_only ?? true)
   const [workerTargetedOnly, setWorkerTargetedOnly] = useState(localWorker?.targeted_only ?? false)
-  const [workerMaxGpuPct, setWorkerMaxGpuPct] = useState(String(localWorker?.max_gpu_util_pct ?? 25))
+  const [workerMaxGpuPct, setWorkerMaxGpuPct] = useState(String(localWorker?.max_gpu_util_pct ?? 5))
   const [workerEnabled, setWorkerEnabled] = useState(localWorker?.enabled ?? true)
 
   useEffect(() => {
@@ -100,11 +102,13 @@ export function MachinesTab({
     setError(null)
     setNotice(null)
     try {
+      const threshold = workerThreshold(workerMaxGpuPct)
+      if (threshold == null) throw new Error(t('Enter a GPU idle threshold between 1 and 100.'))
       const updated = await configureHanzodWorker({
         enabled: workerEnabled,
         when_idle_only: workerIdleOnly,
         targeted_only: workerTargetedOnly,
-        max_gpu_util_pct: Math.min(100, Math.max(1, Number(workerMaxGpuPct) || 25)),
+        max_gpu_util_pct: threshold,
       })
       onWorkerUpdated(updated)
       setNotice(
@@ -256,7 +260,7 @@ export function MachinesTab({
             </XStack>
             <XStack items="center" gap="$2">
               <Text fontSize="$1" color="$quiet">
-                {t('Max GPU util %:')}
+                {t('GPU idle threshold (%)')}
               </Text>
               <YStack width={84}>
                 <Input

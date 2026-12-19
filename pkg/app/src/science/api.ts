@@ -1,3 +1,4 @@
+import { activeCount, phase } from './queue'
 import { api } from '../lib/api'
 import { bearer, org } from '../lib/session'
 import {
@@ -307,7 +308,7 @@ export async function probeHanzodState(
         gpu_util_pct: typeof w.gpu_util_pct === 'number' ? w.gpu_util_pct : null,
         when_idle_only: Boolean(w.when_idle_only ?? true),
         targeted_only: Boolean(w.targeted_only),
-        max_gpu_util_pct: asNum(w.max_gpu_util_pct, 25),
+        max_gpu_util_pct: asNum(w.max_gpu_util_pct, 5),
         active_dev_sessions: asNum(w.active_dev_sessions, 0),
         active_research_runs: asNum(w.active_research_runs, 0),
         last_heartbeat: typeof w.last_heartbeat === 'string' ? w.last_heartbeat : null,
@@ -393,7 +394,7 @@ export async function configureHanzodWorker(
     gpu_util_pct: typeof parsed.gpu_util_pct === 'number' ? parsed.gpu_util_pct : null,
     when_idle_only: Boolean(parsed.when_idle_only ?? patch.when_idle_only ?? true),
     targeted_only: Boolean(parsed.targeted_only ?? patch.targeted_only ?? false),
-    max_gpu_util_pct: asNum(parsed.max_gpu_util_pct, patch.max_gpu_util_pct ?? 25),
+    max_gpu_util_pct: asNum(parsed.max_gpu_util_pct, patch.max_gpu_util_pct ?? 5),
     active_dev_sessions: asNum(parsed.active_dev_sessions, 0),
     active_research_runs: asNum(parsed.active_research_runs, 0),
   }
@@ -1469,7 +1470,7 @@ function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity 
     runId,
     activityType: typeName,
     taskQueue: asStr(a.taskQueue || a.task_queue, 'gpu-jobs'),
-    status: asStr(a.status || a.state, 'ACTIVITY_TASK_STATE_SCHEDULED'),
+    status: asStr(a.status || a.state, 'UNKNOWN'),
     attempt: Math.max(1, asNum(a.attempt, 1)),
     deferCount: asNum(a.deferCount, 0),
     lastBusyReason: asStr(a.lastBusyReason || a.busy_reason),
@@ -2041,21 +2042,13 @@ export async function buildResearchSummary(params: {
     else inconclusiveCount += 1
     expCost += exp.cost_usd || 0
     gpuSec += asNum(exp.meta?.gpu_time_sec, 0)
-    if (exp.status === 'running' || exp.status === 'planning') runningExps += 1
+    if (exp.status === 'running') runningExps += 1
   }
 
-  const runningActivities = params.activities.filter(
-    (a) =>
-      a.status === 'ACTIVITY_TASK_STATE_SCHEDULED' ||
-      a.status === 'ACTIVITY_TASK_STATE_STARTED' ||
-      a.status === 'SCHEDULED' ||
-      a.status === 'STARTED',
-  ).length
-
-  const partialRuns = params.runs.filter((r) => r.completion === 'partial').length
-  const activeRuns =
-    asNum(summaryResp?.active_runs, 0) ||
-    runningExps + runningActivities + (params.localRunningRuns ?? 0) + partialRuns
+  const runningActivities = params.activities.filter(a => phase(a) === 'running').length
+  const activeRuns = activeCount(summaryResp?.active_runs, [
+    runningExps, runningActivities, params.localRunningRuns ?? 0,
+  ])
 
   const totalExperiments = Math.max(
     params.experiments.length,
