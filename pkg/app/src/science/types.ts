@@ -291,6 +291,26 @@ export interface EvidenceRecord {
   by?: string
 }
 
+/** `GET /v1/research/hypotheses`: pre-registered, falsifiable, newest first. It carries no state or result. */
+export interface HypothesisRecord {
+  id: string
+  proposer: string
+  statement: string
+  nullHypothesis: string
+  registeredAt: string
+  seq: number
+}
+
+/** `GET /v1/research/claims`. */
+export interface ClaimRecord {
+  id: string
+  proposer: string
+  runId: string
+  status: string
+  mode: string
+  replicated: boolean
+}
+
 export interface ArtifactRecord {
   sha256: string
   kind: string

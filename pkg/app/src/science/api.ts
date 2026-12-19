@@ -33,6 +33,8 @@ import {
   type VerdictClass,
   type VerifiedArtifactBlob,
   type FleetWorker,
+  type ClaimRecord,
+  type HypothesisRecord,
   type WorkflowActivity,
   type WorkflowSseEvent,
 } from './types'
@@ -939,6 +941,36 @@ export async function filePreregistration(input: PreregistrationInput): Promise<
     },
     `prereg-${digest.slice(0, 24)}`,
   )
+}
+
+export async function listHypotheses(project?: string, signal?: AbortSignal): Promise<HypothesisRecord[]> {
+  const out = await requestScienceJson<{ data?: unknown[] }>('/v1/research/hypotheses', { query: { project }, signal })
+  return asArr(out.data).map((raw) => {
+    const h = asObj(raw)
+    return {
+      id: asStr(h.hypothesis_id),
+      proposer: asStr(h.proposer),
+      statement: asStr(h.statement),
+      nullHypothesis: asStr(h.null_hypothesis),
+      registeredAt: asStr(h.registered_at),
+      seq: asNum(h.seq, 0),
+    }
+  })
+}
+
+export async function listClaims(project?: string, signal?: AbortSignal): Promise<ClaimRecord[]> {
+  const out = await requestScienceJson<{ data?: unknown[] }>('/v1/research/claims', { query: { project }, signal })
+  return asArr(out.data).map((raw) => {
+    const c = asObj(raw)
+    return {
+      id: asStr(c.claim_id),
+      proposer: asStr(c.proposer),
+      runId: asStr(c.run_id),
+      status: asStr(c.status),
+      mode: asStr(c.mode),
+      replicated: c.was_replicated === true || asStr(c.status) === 'replicated',
+    }
+  })
 }
 
 export async function listArtifacts(runId?: string, project?: string): Promise<ArtifactRecord[]> {

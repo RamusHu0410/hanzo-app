@@ -28,8 +28,11 @@ import {
   canProbeLocalHanzod,
   listActiveCloudLeases,
   listBenchmarks,
+  listArtifacts,
+  listClaims,
   listExperiments,
   listFleetWorkers,
+  listHypotheses,
   listLinkedMachines,
   listOpportunities,
   listRuns,
@@ -42,7 +45,10 @@ import {
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
 import { MachinesTab } from './MachinesTab'
+import { HypothesisBoard } from './HypothesisBoard'
 import { QueueWatch } from './QueueWatch'
+import { Scoreboard } from './Scoreboard'
+import { artifactsByRun } from './scientists'
 import { OverviewTab } from './OverviewTab'
 import { SchedulesTab } from './SchedulesTab'
 import { ServingTab } from './ServingTab'
@@ -55,7 +61,10 @@ import {
   sciencePath,
   servingPoints,
   type BenchmarkRecord,
+  type ArtifactRecord,
   type CloudLeaseInfo,
+  type ClaimRecord,
+  type HypothesisRecord,
   type ExperimentRecord,
   type FleetWorker,
   type HanzodConnectionSnapshot,
@@ -156,6 +165,10 @@ export function Science({
   const [activities, setActivities] = useState<WorkflowActivity[]>([])
   const [workers, setWorkers] = useState<FleetWorker[]>([])
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([])
+  const [hypotheses, setHypotheses] = useState<HypothesisRecord[]>([])
+  const [claims, setClaims] = useState<ClaimRecord[]>([])
+  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
+  const artifactsOf = useMemo(() => artifactsByRun(artifacts), [artifacts])
   const [summary, setSummary] = useState<ResearchSummaryData>(EMPTY_SUMMARY)
   const serving = useMemo(() => servingPoints(experiments), [experiments])
 
@@ -263,7 +276,7 @@ export function Science({
       const ctl = new AbortController()
       try {
         const localWorker = await checkHanzodOnly(ctl.signal)
-        const [stRows, bmRows, expRows, actRows, leaseRows] = await Promise.all([
+        const [stRows, bmRows, expRows, actRows, leaseRows, hypRows, claimRows, artifactRows] = await Promise.all([
           listStudies(undefined, ctl.signal).catch(() => [] as StudyRecord[]),
           listBenchmarks(undefined, ctl.signal).catch(() => [] as BenchmarkRecord[]),
           listExperiments({ includeHistoricalRetracted: true, signal: ctl.signal }).catch(
@@ -271,6 +284,9 @@ export function Science({
           ),
           refreshQueue(ctl.signal),
           listActiveCloudLeases(['default'], ctl.signal).catch(() => [] as CloudLeaseInfo[]),
+          listHypotheses(undefined, ctl.signal).catch(() => [] as HypothesisRecord[]),
+          listClaims(undefined, ctl.signal).catch(() => [] as ClaimRecord[]),
+          listArtifacts().catch(() => [] as ArtifactRecord[]),
         ])
 
         const [runRows, machineRows] = await Promise.all([
@@ -310,6 +326,9 @@ export function Science({
         setExperiments(expRows)
         setRuns(runRows)
         setLeases(leaseRows)
+        setHypotheses(hypRows)
+        setClaims(claimRows)
+        setArtifacts(artifactRows)
         setMachines(machineRows)
         setOpportunities(opRows)
         setSummary(summaryData)
@@ -660,7 +679,21 @@ export function Science({
 
       {!initialLoading && (activeTab === 'overview' || activeTab === 'machines') ? (
         <QueueWatch jobs={activities} workers={workers} schedules={schedules} runs={runs}
-          stale={queueStale} refreshed={queueTime} navigate={navigateTab} />
+          stale={queueStale} refreshed={queueTime} navigate={navigateTab} artifacts={artifactsOf} />
+      ) : null}
+
+      {!initialLoading && activeTab === 'overview' ? (
+        <XStack gap="$3" flexWrap="wrap" items="stretch">
+          <Scoreboard runs={runs} hypotheses={hypotheses} claims={claims} artifacts={artifactsOf} />
+          <HypothesisBoard
+            hypotheses={hypotheses}
+            studies={studies}
+            runs={runs}
+            experiments={experiments}
+            jobs={activities}
+            openStudy={(id) => navigateTo(`${sciencePath('studies')}?study=${encodeURIComponent(id)}&section=runs`)}
+          />
+        </XStack>
       ) : null}
 
       {!initialLoading && activeTab === 'overview' ? (
@@ -687,6 +720,7 @@ export function Science({
           studies={studies}
           benchmarks={benchmarks}
           runs={runs}
+          runArtifacts={artifactsOf}
           allExperiments={experiments}
           initialSelectedExperiment={inspectExp}
           onClearInitialExperiment={() => setInspectExp(null)}
