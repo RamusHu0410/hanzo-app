@@ -29,6 +29,7 @@ import {
   listActiveCloudLeases,
   listBenchmarks,
   listExperiments,
+  listFleetWorkers,
   listLinkedMachines,
   listOpportunities,
   listRuns,
@@ -56,6 +57,7 @@ import {
   type BenchmarkRecord,
   type CloudLeaseInfo,
   type ExperimentRecord,
+  type FleetWorker,
   type HanzodConnectionSnapshot,
   type HanzodWorkerState,
   type LinkedMachine,
@@ -152,6 +154,7 @@ export function Science({
   const [leases, setLeases] = useState<CloudLeaseInfo[]>([])
   const [machines, setMachines] = useState<LinkedMachine[]>([])
   const [activities, setActivities] = useState<WorkflowActivity[]>([])
+  const [workers, setWorkers] = useState<FleetWorker[]>([])
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([])
   const [summary, setSummary] = useState<ResearchSummaryData>(EMPTY_SUMMARY)
   const serving = useMemo(() => servingPoints(experiments), [experiments])
@@ -221,12 +224,14 @@ export function Science({
   const refreshQueue = useCallback(async (signal: AbortSignal) => {
     const seq = ++queueSeq.current
     try {
-      const [jobs, entries] = await Promise.all([
-        listWorkflowActivities('gpu-jobs', 50, signal),
+      const [jobs, entries, fleet] = await Promise.all([
+        listWorkflowActivities('gpu-jobs', 500, signal),
         listSchedules('gpu-jobs', signal),
+        listFleetWorkers(signal),
       ])
       if (seq === queueSeq.current && !signal.aborted) {
         setActivities(jobs)
+        setWorkers(fleet)
         setSchedules(entries)
         setQueueTime(Date.now())
         setQueueStale(false)
@@ -418,7 +423,7 @@ export function Science({
       {/* Product Header & Active Transport Hierarchy */}
       <YStack gap="$2.5">
         <XStack items="flex-start" justify="space-between" flexWrap="wrap" gap="$3">
-          <XStack items="center" gap="$3" flex={1} minW={0}>
+          <XStack items="center" gap="$3" flex={1} flexBasis={240} minW={0}>
             <CatalogAppIcon id="science" size={40} framed decorative />
             <YStack gap={2} flex={1} minW={0}>
               <Text render="h1" fontSize="$6" fontWeight="600" color="$ink" data-slot="science-title">
@@ -654,7 +659,7 @@ export function Science({
       ) : null}
 
       {!initialLoading && (activeTab === 'overview' || activeTab === 'machines') ? (
-        <QueueWatch jobs={activities} schedules={schedules} runs={runs}
+        <QueueWatch jobs={activities} workers={workers} schedules={schedules} runs={runs}
           stale={queueStale} refreshed={queueTime} navigate={navigateTab} />
       ) : null}
 
