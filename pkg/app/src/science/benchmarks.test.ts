@@ -50,3 +50,66 @@ test('best score counts only runs with full evidence, and honours lower-is-bette
 test('scores print as the metric names them', () => {
   expect([format('accuracy', 0.9308), format('pass_at_1_pct', 93.8), format('p50', 12.3456)]).toEqual(['93.1%', '93.8%', '12.35'])
 })
+
+const by = (protocol: string) => JSON.stringify({ schema: 'scientist/v1', agent_id: 'runner', protocol })
+const full = (id: string, protocol: string, score: number, extra: Partial<RunRecord> = {}) =>
+  run(id, 'coding', [m('accuracy', score)], { split: 'blind', questions: 100, answered: 100, by: by(protocol), ...extra })
+
+test('never pool repair, single attempts, slices, budgets, dataset revisions or projects', () => {
+  const candidates = [
+    full('r1', 'first-attempt', 0.61), full('r2', 'first-attempt', 0.63), full('r3', 'repair', 0.89),
+    full('r4', 'first-attempt', 0.97, { questions: 5, answered: 5 }),
+    full('r5', 'first-attempt', 0.91, { dataset_digest: 'sha256:abc' }),
+    full('r6', 'first-attempt', 0.8, { max_tokens: 32768 }),
+    full('r7', 'first-attempt', 0.44, { split: 'pilot' }),
+    full('r8', 'first-attempt', 0.94, { project: 'other' }),
+  ]
+  const list = benchmarkRows([], candidates, items(...candidates.map((r) => r.id)))
+  expect(list).toHaveLength(2)
+  const row = list.find((x) => x.runs === 7)!
+  expect(row.best).toBeNull()
+  expect(row.groups.map((g) => g.run.id).sort()).toEqual(['r2', 'r3', 'r4', 'r5', 'r6', 'r7'])
+  expect(row.groups.find((g) => g.run.id === 'r3')?.protocol).toBe('repair')
+})
+
+test('an elapsed duration, hardware flag, failed gate or subcategory cannot stand in for accuracy', () => {
+  const candidates = [
+    run('x', 'coding', [m('eligible', 1), m('measured_ms', 77)]),
+    run('y', 'coding', [m('accuracy', 0.58), m('ranking_disabled', 1)]),
+    run('z', 'coding', [m('accuracy', 0.9, { category: 'easy' }), m('accuracy', 0.1, { category: 'hard' })]),
+    run('w', 'coding', [m('pass_at_1_pct', 80)]),
+    run('v', 'coding', [m('accuracy', 76)]),
+  ]
+  const artifacts = items(...candidates.map((r) => r.id))
+  const pinned = [{ id: 'coding', metric: 'accuracy' } as BenchmarkRecord]
+  expect(benchmarkRows(pinned, candidates, artifacts)[0].best).toBeNull()
+  expect(benchmarkRows([], candidates.slice(0, 3), artifacts)[0].best).toBeNull()
+  expect(benchmarkRows([], [candidates[3]], artifacts)[0].best?.value).toBe(80)
+})
+
+test('scores keep their units, including percentage intervals from exact counts', () => {
+  const ms = [m('pass_at_1_pct', 63, { n: 63, of: 100 })]
+  const ci = interval(run('x', 'coding', ms), ms[0])
+  expect(ci?.lo).toBeCloseTo(53.22, 1)
+  expect(ci?.hi).toBeCloseTo(71.82, 1)
+  expect(interval(run('a', 'lat', []), m('p50', 0.6, { n: 6, of: 10 }))).toBeNull()
+  expect(interval(run('a', 'lat', []), m('p50', 4, { lo: 5, hi: 2 }))).toBeNull()
+})
+
+test('a same-ID artifact from a different project cannot qualify a result', () => {
+  const a = full('collision', 'single', 0.8, { project: 'A' })
+  const b = full('collision', 'single', 0.5, { project: 'B' })
+  const artifacts = new Map([['collision', [{ run_id: 'collision', kind: 'evidence', project: 'B', sha256: '9'.repeat(64) }]]])
+  const rows = benchmarkRows([], [a, b], artifacts)
+  expect(rows.find((r) => r.project === 'A')?.best).toBeNull()
+  expect(rows.find((r) => r.project === 'B')?.best?.value).toBe(0.5)
+})
+
+test('missing metadata cannot merge an observation into a known protocol', () => {
+  const a = full('flag', 'repair', 0.9)
+  const b = full('orphan', 'repair', 0.7, { by: '{malformed' })
+  const c = full('cut', 'single', 0.8, { answered: 99 })
+  const [row] = benchmarkRows([], [a, b, c], items('flag', 'orphan', 'cut'))
+  expect(row.groups.map((g) => g.protocol).sort()).toEqual(['', 'repair'])
+  expect(row.best).toBeNull()
+})

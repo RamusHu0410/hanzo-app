@@ -1,8 +1,15 @@
 import { evidenceOf } from './scientists'
 import type { ArtifactRecord, BenchmarkRecord, MeasurePoint, RunRecord } from './types'
 
-const SCORE_METRICS = ['accuracy', 'pass_at_1_pct', 'pass_rate_pct']
-const NOT_SCORES = new Set(['stderr', 'duration_ms', 'latency_ms', 'unknown_excluded', 'ranking_disabled'])
+const SCORE_METRICS = ['accuracy', 'pass@1', 'pass_at_1', 'pass_at_1_pct', 'pass_rate_pct', 'accuracy_pct']
+const CONTROL = new Set(['stderr', 'unknown_excluded', 'ranking_disabled'])
+const OVERALL = new Set(['', 'all', 'overall', 'global', 'total', 'aggregate'])
+
+/** Only recognized proportions get percent formatting or a probability bar. */
+export function scale(metric: string): 1 | 100 | null {
+  if (metric.endsWith('_pct')) return 100
+  return /^(?:(?:[a-z0-9]+_)*accuracy|pass@\d+|pass_at_\d+|pass_rate|recall|precision|f1|auc|success_rate)$/.test(metric) ? 1 : null
+}
 
 /**
  * `gpqa_diamond` and `enso.gpqa_diamond` name one task twice: an id that is
@@ -30,12 +37,20 @@ export function lowerIsBetter(bm: BenchmarkRecord | undefined, metric: string) {
 }
 
 export function scoreOf(run: RunRecord, bm: BenchmarkRecord | undefined): MeasurePoint | undefined {
-  const ms = (run.measures ?? []).filter((m) => Number.isFinite(m.value) && !NOT_SCORES.has(m.metric))
-  for (const name of [bm?.metric, ...SCORE_METRICS]) {
-    const hit = ms.find((m) => m.metric === name)
-    if (hit) return hit
+  const ms = run.measures ?? []
+  if (ms.some((m) => (m.metric === 'ranking_disabled' || m.metric === 'unknown_excluded') && m.value !== 0)) return
+  const primary = bm?.metric?.trim()
+  for (const name of primary ? [primary] : SCORE_METRICS) {
+    if (CONTROL.has(name)) continue
+    const hits = ms.filter((m) => m.metric === name)
+    if (!hits.length) continue
+    const totals = hits.filter((m) => OVERALL.has((m.category ?? '').toLowerCase()))
+    if (totals.length !== 1) return
+    const m = totals[0]
+    const end = scale(name)
+    if (!Number.isFinite(m.value) || (end && (m.value < 0 || m.value > end))) return
+    return m
   }
-  return ms[0]
 }
 
 export interface Interval {
@@ -46,64 +61,110 @@ export interface Interval {
 }
 
 export function interval(run: RunRecord, m: MeasurePoint): Interval | null {
-  if (m.lo != null && m.hi != null) return { lo: m.lo, hi: m.hi, source: 'reported' }
+  const end = scale(m.metric)
+  if (m.lo != null && m.hi != null && Number.isFinite(m.lo) && Number.isFinite(m.hi) && m.lo <= m.hi) {
+    return { lo: m.lo, hi: m.hi, source: 'reported' }
+  }
   const se = (run.measures ?? []).find((x) => x.metric === 'stderr' && x.category === m.category)
-  if (se && se.value > 0) return { lo: m.value - 1.96 * se.value, hi: m.value + 1.96 * se.value, source: 'stderr' }
+  if (se && Number.isFinite(se.value) && se.value > 0) {
+    const lo = m.value - 1.96 * se.value
+    const hi = m.value + 1.96 * se.value
+    return { lo: end ? Math.max(0, lo) : lo, hi: end ? Math.min(end, hi) : hi, source: 'stderr' }
+  }
   const k = m.n
   const n = m.of
-  if (k != null && n != null && n > 0 && k >= 0 && k <= n && Math.abs(m.value - k / n) < 1e-3 * Math.max(1, Math.abs(m.value))) {
-    const p = k / n
-    const z = 1.96
-    const d = 1 + (z * z) / n
-    const c = (p + (z * z) / (2 * n)) / d
-    const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d
-    return { lo: c - h, hi: c + h, source: 'wilson' }
-  }
-  return null
+  if (!end || k == null || n == null || !Number.isInteger(n) || !Number.isInteger(k) ||
+      n <= 0 || k < 0 || k > n || Math.abs(m.value / end - k / n) > 1e-3) return null
+  const p = k / n
+  const z = 1.96
+  const d = 1 + (z * z) / n
+  const c = (p + (z * z) / (2 * n)) / d
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d
+  return { lo: end * Math.max(0, c - h), hi: end * Math.min(1, c + h), source: 'wilson' }
 }
 
 export function format(metric: string, v: number) {
-  if (/_pct$/.test(metric)) return `${v.toFixed(1)}%`
-  if (v >= 0 && v <= 1 && /accuracy|rate|pass|recall|precision|f1|auc/i.test(metric)) return `${(v * 100).toFixed(1)}%`
-  return String(Number(v.toPrecision(4)))
+  const end = scale(metric)
+  return end ? `${((v / end) * 100).toFixed(1)}%` : String(Number(v.toPrecision(4)))
+}
+
+export interface BenchmarkGroup {
+  run: RunRecord
+  metric: string
+  value: number
+  n: number
+  interval: Interval | null
+  lower: boolean
+  protocol: string
 }
 
 export interface BenchmarkRow {
+  project: string
   id: string
-  /** The other id this task is also filed under, when there is one. */
   twin: string | null
   runs: number
-  best: null | { run: RunRecord; metric: string; value: number; n: number | null; interval: Interval | null; lower: boolean }
+  /** Only meaningful when there is a single comparison group. */
+  best: BenchmarkGroup | null
+  groups: BenchmarkGroup[]
 }
 
-/** One row per benchmark id with runs: the best score among runs that carry full evidence. */
+function protocolOf(run: RunRecord): string {
+  if (!run.by?.trim().startsWith('{')) return ''
+  try {
+    const p = JSON.parse(run.by)?.protocol
+    return typeof p === 'string' ? p.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+const projectOf = (r: RunRecord | BenchmarkRecord) => r.project || 'default'
+const keyOf = (x: RunRecord | BenchmarkRecord, id: string) => JSON.stringify([projectOf(x), id])
+
+/** Keep panel sizes, protocol variants and grading budgets independent within a benchmark. */
 export function benchmarkRows(
   benchmarks: readonly BenchmarkRecord[],
   runs: readonly RunRecord[],
   artifacts: ReadonlyMap<string, readonly ArtifactRecord[]>,
 ): BenchmarkRow[] {
-  const defs = new Map(benchmarks.map((b) => [b.id, b]))
+  const defs = new Map(benchmarks.map((b) => [keyOf(b, b.id), b]))
   const byId = new Map<string, RunRecord[]>()
-  for (const r of runs) {
-    if (!r.benchmark || r.revision === 'retracted') continue
-    const list = byId.get(r.benchmark)
-    if (list) list.push(r)
-    else byId.set(r.benchmark, [r])
+  const ids = new Map<string, Set<string>>()
+  for (const run of runs) {
+    if (!run.benchmark || run.revision === 'retracted') continue
+    const key = keyOf(run, run.benchmark)
+    const list = byId.get(key) ?? []
+    list.push(run)
+    byId.set(key, list)
+    const project = projectOf(run)
+    const names = ids.get(project) ?? new Set<string>()
+    ids.set(project, names.add(run.benchmark))
   }
-  const twin = duplicates(byId.keys())
-  return [...byId.entries()]
-    .map(([id, rs]): BenchmarkRow => {
-      const bm = defs.get(id)
-      let best: BenchmarkRow['best'] = null
-      for (const run of rs) {
-        if (!evidenceOf(run, artifacts.get(run.id)).full) continue
-        const m = scoreOf(run, bm)
-        if (!m) continue
-        const lower = lowerIsBetter(bm, m.metric)
-        if (best && (lower ? m.value >= best.value : m.value <= best.value)) continue
-        best = { run, metric: m.metric, value: m.value, n: m.of ?? run.answered ?? run.questions ?? null, interval: interval(run, m), lower }
-      }
-      return { id, twin: twin.get(id) ?? null, runs: rs.length, best }
-    })
-    .sort((a, b) => Number(Boolean(b.twin)) - Number(Boolean(a.twin)) || Number(Boolean(b.best)) - Number(Boolean(a.best)) || b.runs - a.runs || a.id.localeCompare(b.id))
+  const twins = new Map([...ids].map(([project, names]) => [project, duplicates(names)]))
+  return [...byId.entries()].map(([key, rs]): BenchmarkRow => {
+    const { benchmark: id } = rs[0]
+    const project = projectOf(rs[0])
+    const bm = defs.get(key)
+    const bestByScope = new Map<string, BenchmarkGroup>()
+    for (const run of rs) {
+      const files = (artifacts.get(run.id) ?? []).filter((a) => a.run_id === run.id && (a.project || 'default') === project)
+      if (!evidenceOf(run, files).full) continue
+      const m = scoreOf(run, bm)
+      if (!m) continue
+      const n = m.of ?? run.answered ?? run.questions ?? m.n
+      if (n == null || !Number.isSafeInteger(n) || n <= 0) continue
+      const lower = lowerIsBetter(bm, m.metric)
+      const protocol = protocolOf(run)
+      const scope = JSON.stringify([protocol, run.split, run.dataset_digest, run.prompt_digest,
+        run.max_tokens, run.k, run.temperature, m.metric, n, run.questions])
+      const prior = bestByScope.get(scope)
+      if (prior && (lower ? m.value >= prior.value : m.value <= prior.value)) continue
+      bestByScope.set(scope, { run, metric: m.metric, value: m.value, n, interval: interval(run, m), lower, protocol })
+    }
+    const groups = [...bestByScope.values()].sort((a, b) =>
+      b.n - a.n || a.protocol.localeCompare(b.protocol) || a.run.id.localeCompare(b.run.id))
+    return { id, project, twin: twins.get(project)?.get(id) ?? null, runs: rs.length, groups,
+      best: groups.length === 1 ? groups[0] : null }
+  }).sort((a, b) => Number(b.groups.length > 0) - Number(a.groups.length > 0)
+    || Number(Boolean(b.twin)) - Number(Boolean(a.twin)) || b.runs - a.runs || a.id.localeCompare(b.id))
 }
