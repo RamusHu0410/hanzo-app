@@ -443,6 +443,19 @@ Science.tsx loads the ledger once and hands each tab its slice.
   result or with a non-zero `exit_code` is flagged, never drawn as a win. The fleet
   is the `fleet.worker` activities of the `fleet` namespace (fleet.ts); live means a
   heartbeat in the last 2 minutes, the rest sit under a collapsed Offline group.
+- **Overview's ledger panels.** `Scoreboard` (scientists.ts) groups hypotheses, runs
+  and claims by proposer: a run's `by` is a JSON attribution (`agent_id`, `model`),
+  a plain name, or empty (Unattributed); a hypothesis's `proposer` is a DID. A run
+  carries full evidence only with a build (`commit`), a sample size, a score on a
+  complete run and a per-item artifact (kind `evidence` or `result`, or NDJSON);
+  `EvidenceBadge` names what is missing. `HypothesisBoard` (board.ts) derives the
+  stage because the ledger keeps none: a verdict is an experiment whose
+  `meta.hypothesis_id` names it, work is a job naming it or a run under the study its
+  statement opens with ("Study <id>."). `BenchmarkPanel` (benchmarks.ts) shows the best
+  score among fully evidenced runs with its sample size and 95% interval (the run's
+  own, else value +/- 1.96 stderr, else Wilson from k of n, labelled); an id that is
+  another id with a namespace in front (`gpqa_diamond`, `enso.gpqa_diamond`) is
+  marked on both. `/science/studies?study=<id>&section=runs|benchmarks` deep-links.
 - `listRuns` pages `GET /v1/research/runs` at `limit=200` by its `next` cursor, at
   most 5 pages (1000 runs).
 

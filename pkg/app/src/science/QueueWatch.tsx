@@ -3,25 +3,19 @@ import { XStack, YStack } from '@hanzo/gui'
 import { Button, Text } from '@hanzo/ui'
 import { FleetPanel } from './FleetPanel'
 import { JobLanes } from './JobLanes'
-import { EvidenceBadge } from './EvidenceBadge'
-import { queueSnapshot, runStats } from './queue'
-import { evidenceOf } from './scientists'
-import type { ArtifactRecord, FleetWorker, WorkflowActivity, ScheduleRecord, RunRecord, ScienceTab } from './types'
+import { queueSnapshot } from './queue'
+import type { FleetWorker, WorkflowActivity, ScheduleRecord, ScienceTab } from './types'
 
-export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, navigate, artifacts }: {
+export function QueueWatch({ jobs, workers, schedules, stale, refreshed, navigate }: {
   jobs: readonly WorkflowActivity[]
   workers: readonly FleetWorker[]
   schedules: readonly ScheduleRecord[]
-  runs: readonly RunRecord[]
   stale: boolean
   refreshed: number | null
   navigate: (tab: ScienceTab) => void
-  artifacts: ReadonlyMap<string, readonly ArtifactRecord[]>
 }) {
   const { t } = useI18n()
   const { next, enabled } = queueSnapshot(jobs, schedules)
-  const recent = runs.filter(r => r.when && r.revision !== 'retracted')
-    .sort((a,b) => Date.parse(b.when!) - Date.parse(a.when!)).slice(0,3)
   return (
     <YStack data-slot="science-queue-watch" gap="$3">
       <XStack flexWrap="wrap" gap="$2" items="center" justify="space-between">
@@ -50,19 +44,6 @@ export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, n
           {t('Next scheduled')} {new Date(next.nextActionTime!).toLocaleString()} · {next.scheduleId}
         </Text>
       ) : null}
-      {recent.length ? <Text fontWeight="600" fontSize="$3" color="$ink">{t('Latest ledger entries')}</Text> : null}
-      {recent.map(run => {
-        const {score,steps,peak,complete} = runStats(run)
-        return <XStack key={run.id} flexWrap="wrap" gap="$2" items="center" borderTopWidth={1} borderColor="$edge" pt="$2">
-          <YStack minW={150} flex={1}>
-            <Text numberOfLines={1} color="$ink" fontSize="$2">{run.benchmark}</Text>
-            <Text numberOfLines={1} color="$quiet" fontSize="$1">{run.system || run.id} · {run.answered ?? '—'}/{run.questions ?? '—'} {t('answered')}</Text>
-          </YStack>
-          <EvidenceBadge evidence={evidenceOf(run, artifacts.get(run.id))} />
-          <Text fontSize="$2" fontFamily="$mono" color="$ink">{complete ? score == null ? t('Complete') : score.toFixed(1)+'%' : t('Unconfirmed')}</Text>
-          <Text fontSize="$2" color="$quiet">{steps?.toFixed(1) ?? '—'} {t('steps')} · {peak?.toFixed(2) ?? '—'} GB {t('peak')}</Text>
-        </XStack>
-      })}
     </YStack>
   )
 }
