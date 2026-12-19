@@ -19,19 +19,37 @@ import {
 } from 'lucide-react'
 import { ResearchVelocity } from './ResearchVelocity'
 import { CatalogAppIcon } from '../CatalogAppIcon'
+import { LiveWatchPanels } from './LiveWatchPanels'
 import { ResearchBriefingPanels } from './ResearchBriefingPanels'
 import {
   classifyVerdict,
   servingBest,
   servingMatrix,
   verdictLabel,
+  type ExpectedRunsSummary,
   type ExperimentRecord,
   type LinkedMachine,
   type OpportunityItem,
   type ResearchSummaryData,
+  type RunRecord,
+  type ScienceProgramsState,
   type ScienceTab,
   type ServingPoint,
+  type StudyRecord,
 } from './types'
+
+const DEFAULT_EXPECTED_RUNS: ExpectedRunsSummary = {
+  total: 0,
+  complete: 0,
+  missing: 0,
+  unresolved: 0,
+  data: [],
+}
+
+const DEFAULT_SCIENCE_PROGRAMS: ScienceProgramsState = {
+  available: false,
+  programs: [],
+}
 
 export function OverviewTab({
   summary,
@@ -39,6 +57,10 @@ export function OverviewTab({
   serving,
   opportunities,
   machines,
+  runs = [],
+  studies = [],
+  expectedRuns = DEFAULT_EXPECTED_RUNS,
+  sciencePrograms = DEFAULT_SCIENCE_PROGRAMS,
   onNavigateTab,
   onInspectExperiment,
   onLaunchOpportunity,
@@ -48,6 +70,10 @@ export function OverviewTab({
   serving: readonly ServingPoint[]
   opportunities: readonly OpportunityItem[]
   machines: readonly LinkedMachine[]
+  runs?: readonly RunRecord[]
+  studies?: readonly StudyRecord[]
+  expectedRuns?: ExpectedRunsSummary
+  sciencePrograms?: ScienceProgramsState
   onNavigateTab: (tab: ScienceTab) => void
   onInspectExperiment: (exp: ExperimentRecord) => void
   onLaunchOpportunity: (op: OpportunityItem) => void
@@ -205,6 +231,14 @@ export function OverviewTab({
           () => onNavigateTab('serving'),
         )}
       </XStack>
+
+      {/* Live Watch: Programs, Agent Shootout Leaderboard, Expected Runs Gate & Live Runs Explorer */}
+      <LiveWatchPanels
+        runs={runs}
+        studies={studies}
+        expectedRuns={expectedRuns}
+        sciencePrograms={sciencePrograms}
+      />
 
       {/* Executive Research Briefing: 2x2 KPIs, Before/After Bars, Ledger Table & Release Gates */}
       <ResearchBriefingPanels

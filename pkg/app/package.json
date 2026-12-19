@@ -1,6 +1,6 @@
 {
   "name": "@hanzo/app",
-  "version": "0.3.221",
+  "version": "0.3.222",
   "description": "Hanzo's app: the shell and its apps (Home, Chat, Inbox, Contacts, Meet, Calendar, Drive, Work, Bots), once, for every Hanzo surface.",
   "type": "module",
   "main": "./dist/index.js",

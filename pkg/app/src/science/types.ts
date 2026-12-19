@@ -156,6 +156,94 @@ export interface RunRecord {
   duration_ms?: number
 }
 
+export interface ExpectedRunRecord {
+  project: string
+  run_id: string
+  study: string
+  benchmark: string
+  candidate: string
+  revision: string
+  planned_by: string
+  planned_at: string
+  status: string
+  detail: string
+}
+
+export interface ExpectedRunsSummary {
+  total: number
+  complete: number
+  missing: number
+  unresolved: number
+  data: ExpectedRunRecord[]
+}
+
+export interface ScienceProgramRecord {
+  id: string
+  name: string
+  owner?: string
+  charter?: string
+  status?: string
+  studiesCount?: number
+  surfaces?: string[]
+}
+
+export interface ScienceProgramsState {
+  available: boolean
+  programs: ScienceProgramRecord[]
+}
+
+export interface ScientistAttribution {
+  kind: 'scientist/v1' | 'plain' | 'unattributed'
+  key: string
+  label: string
+  agentId: string
+  model: string
+  modelRevision: string
+  harness: string
+  harnessRevision: string
+  protocol: string
+  trial: string
+  mcpVersion: string
+  cliVersion: string
+  source: string
+  raw: string
+}
+
+export interface RunMetricHighlights {
+  aimePct: number | null
+  gpqaPct: number | null
+  lcbPct: number | null
+  accuracyPct: number | null
+  deltaPp: number | null
+  rssGb: number | null
+  kvCacheGb: number | null
+  ttftMs: number | null
+  tokPerSec: number | null
+  calignLeak: number | null
+  brandBleed: number | null
+  speedupX: number | null
+  chips: string[]
+}
+
+export interface AgentShootoutRow {
+  key: string
+  label: string
+  agentId: string
+  model: string
+  harness: string
+  protocols: string[]
+  totalRuns: number
+  completeRuns: number
+  partialRuns: number
+  otherRuns: number
+  bestAimePct: number | null
+  bestGpqaPct: number | null
+  bestLcbPct: number | null
+  bestDeltaPp: number | null
+  latestWhen: string
+  latestRunId: string
+}
+
 export interface ExperimentMeta {
   study?: string
   repo?: string
