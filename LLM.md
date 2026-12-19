@@ -434,6 +434,15 @@ Science.tsx loads the ledger once and hands each tab its slice.
   (the Overview tile) are pure (types.ts). A reading is `noisy` when
   `quiet.gpu_busy_pct > 10` or `quiet.load1 > 8`. Its trend over nights is the
   id's versions (`listExperimentVersions`), read only when a reading is picked.
+- **Overview's queue** (`QueueWatch`) draws `JobLanes` and `FleetPanel`. Jobs are
+  `/v1/workflow/namespaces/gpu-jobs/activities`, which answers in workflow-id order,
+  not by time, so `listWorkflowActivities` reads whole pages by `nextCursor`. Lanes
+  (queue.ts `lanesOf`): Queued, Running, Deferred (a `SCHEDULED` job with a
+  `lastBusyReason` or `deferCount`; `notBefore` is when it is offered again), Failed,
+  Done; Failed and Done count the last 24 hours. A Done job without a recorded
+  result or with a non-zero `exit_code` is flagged, never drawn as a win. The fleet
+  is the `fleet.worker` activities of the `fleet` namespace (fleet.ts); live means a
+  heartbeat in the last 2 minutes, the rest sit under a collapsed Offline group.
 - `listRuns` pages `GET /v1/research/runs` at `limit=200` by its `next` cursor, at
   most 5 pages (1000 runs).
 

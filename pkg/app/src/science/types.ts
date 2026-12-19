@@ -454,10 +454,29 @@ export interface WorkflowActivity {
   scheduledTime?: string
   startedTime?: string
   closedTime?: string
+  /** When a deferred job is next offered to a worker (`notBefore`); absent when the queue does not report it. */
+  notBefore?: string
+  /** The worker's last heartbeat on this job (`lastHeartbeatTime`). */
+  heartbeat?: string
   durationMs?: number | null
   input?: Record<string, unknown>
   result?: unknown
   failure?: string
+}
+
+/** One `fleet.worker` activity of the `fleet` namespace: a daemon that offered itself for jobs. */
+export interface FleetWorker {
+  id: string
+  hostname: string
+  /** Compute backend named by the worker's first accelerator; `CPU` when it reports none. */
+  backend: 'CUDA' | 'ROCm' | 'Metal' | 'Vulkan' | 'CPU'
+  /** Blackwell-class CUDA (sm_100 and later) runs NVFP4. */
+  nvfp4: boolean
+  accelerator: string
+  memoryBytes: number
+  /** `lastHeartbeatTime` as epoch ms; null when the worker never reported one. */
+  heartbeatMs: number | null
+  version: string
 }
 
 export interface WorkflowSseEvent {

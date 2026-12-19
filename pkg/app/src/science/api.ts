@@ -1,3 +1,4 @@
+import { fleetWorker } from './fleet'
 import { activeCount, phase } from './queue'
 import { api } from '../lib/api'
 import { bearer, org } from '../lib/session'
@@ -31,6 +32,7 @@ import {
   type StudyRecord,
   type VerdictClass,
   type VerifiedArtifactBlob,
+  type FleetWorker,
   type WorkflowActivity,
   type WorkflowSseEvent,
 } from './types'
@@ -1440,7 +1442,7 @@ export async function listLinkedMachines(options: {
 function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity {
   const a = asObj(raw)
   const exec = asObj(a.execution)
-  const actTypeObj = asObj(a.activityType)
+  const actTypeObj = asObj(a.activityType ?? a.type)
   const id = asStr(exec.workflowId || a.activityId || a.id, fallbackId)
   const runId = asStr(exec.runId || a.runId, id)
   const typeName = asStr(actTypeObj.name || a.type || a.activityType, 'research.bench')
@@ -1462,6 +1464,8 @@ function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity 
     failureText = asStr(asObj(a.failure).message || asObj(a.failure).cause, JSON.stringify(a.failure))
   } else if (typeof a.cause === 'string') {
     failureText = a.cause
+  } else if (typeof a.failureCause === 'string') {
+    failureText = a.failureCause
   }
 
   return {
@@ -1478,6 +1482,8 @@ function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity 
     scheduledTime: asStr(a.scheduledTime || a.scheduleTime) || undefined,
     startedTime: started,
     closedTime: closed,
+    notBefore: asStr(a.notBefore) || undefined,
+    heartbeat: asStr(a.lastHeartbeatTime) || undefined,
     durationMs,
     input: a.input && typeof a.input === 'object' ? (a.input as Record<string, unknown>) : undefined,
     result: a.result,
@@ -1506,17 +1512,34 @@ export async function ensureWorkflowNamespace(namespace = GPU_JOBS_NAMESPACE): P
   }
 }
 
+/**
+ * The queue answers in workflow-id order, not by time, so a short first page
+ * can miss every live job. Read whole pages by `nextCursor`, at most 6 of 500.
+ */
 export async function listWorkflowActivities(
   namespace = GPU_JOBS_NAMESPACE,
-  pageSize = 50,
+  pageSize = 500,
   signal?: AbortSignal,
 ): Promise<WorkflowActivity[]> {
   const ns = encodeURIComponent(namespace.trim() || GPU_JOBS_NAMESPACE)
-  const out = await requestScienceJson<{ activities?: unknown[]; data?: unknown[] }>(
-    `/v1/workflow/namespaces/${ns}/activities`,
-    { query: { pageSize }, signal },
-  )
-  return asArr(out.activities ?? out.data).map((row) => parseWorkflowActivity(row))
+  const rows: unknown[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 6; page++) {
+    const out = await requestScienceJson<{ activities?: unknown[]; data?: unknown[]; nextCursor?: unknown }>(
+      `/v1/workflow/namespaces/${ns}/activities`,
+      { query: { pageSize, cursor }, signal },
+    )
+    rows.push(...asArr(out.activities ?? out.data))
+    cursor = asStr(out.nextCursor) || undefined
+    if (!cursor) break
+  }
+  return rows.map((row) => parseWorkflowActivity(row))
+}
+
+/** Workers that offered themselves to the queue: `fleet.worker` activities of the `fleet` namespace. */
+export async function listFleetWorkers(signal?: AbortSignal): Promise<FleetWorker[]> {
+  const acts = await listWorkflowActivities('fleet', 200, signal)
+  return acts.filter((a) => a.activityType === 'fleet.worker').map(fleetWorker)
 }
 
 export async function describeWorkflowActivity(
