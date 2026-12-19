@@ -3,10 +3,12 @@ import { XStack, YStack } from '@hanzo/gui'
 import { Button, Text } from '@hanzo/ui'
 import { FleetPanel } from './FleetPanel'
 import { JobLanes } from './JobLanes'
+import { EvidenceBadge } from './EvidenceBadge'
 import { queueSnapshot, runStats } from './queue'
-import type { FleetWorker, WorkflowActivity, ScheduleRecord, RunRecord, ScienceTab } from './types'
+import { evidenceOf } from './scientists'
+import type { ArtifactRecord, FleetWorker, WorkflowActivity, ScheduleRecord, RunRecord, ScienceTab } from './types'
 
-export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, navigate }: {
+export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, navigate, artifacts }: {
   jobs: readonly WorkflowActivity[]
   workers: readonly FleetWorker[]
   schedules: readonly ScheduleRecord[]
@@ -14,6 +16,7 @@ export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, n
   stale: boolean
   refreshed: number | null
   navigate: (tab: ScienceTab) => void
+  artifacts: ReadonlyMap<string, readonly ArtifactRecord[]>
 }) {
   const { t } = useI18n()
   const { next, enabled } = queueSnapshot(jobs, schedules)
@@ -55,6 +58,7 @@ export function QueueWatch({ jobs, workers, schedules, runs, stale, refreshed, n
             <Text numberOfLines={1} color="$ink" fontSize="$2">{run.benchmark}</Text>
             <Text numberOfLines={1} color="$quiet" fontSize="$1">{run.system || run.id} · {run.answered ?? '—'}/{run.questions ?? '—'} {t('answered')}</Text>
           </YStack>
+          <EvidenceBadge evidence={evidenceOf(run, artifacts.get(run.id))} />
           <Text fontSize="$2" fontFamily="$mono" color="$ink">{complete ? score == null ? t('Complete') : score.toFixed(1)+'%' : t('Unconfirmed')}</Text>
           <Text fontSize="$2" color="$quiet">{steps?.toFixed(1) ?? '—'} {t('steps')} · {peak?.toFixed(2) ?? '—'} GB {t('peak')}</Text>
         </XStack>

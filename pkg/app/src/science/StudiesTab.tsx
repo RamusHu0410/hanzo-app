@@ -25,6 +25,8 @@ import {
   listEvidenceByUri,
   listExperimentVersions,
 } from './api'
+import { EvidenceBadge } from './EvidenceBadge'
+import { evidenceOf } from './scientists'
 import {
   classifyVerdict,
   provenanceLinks,
@@ -57,6 +59,7 @@ export function StudiesTab({
   studies,
   benchmarks,
   runs,
+  runArtifacts,
   allExperiments,
   initialSelectedExperiment,
   onClearInitialExperiment,
@@ -64,15 +67,20 @@ export function StudiesTab({
   studies: readonly StudyRecord[]
   benchmarks: readonly BenchmarkRecord[]
   runs: readonly RunRecord[]
+  runArtifacts: ReadonlyMap<string, readonly ArtifactRecord[]>
   allExperiments: readonly ExperimentRecord[]
   initialSelectedExperiment?: ExperimentRecord | null
   onClearInitialExperiment?: () => void
 }) {
   const { t } = useI18n()
-  const [section, setSection] = useState<SubSection>('experiments')
+  // `?study=<id>&section=runs` opens the study's runs (the Overview's hypothesis board links here).
+  const link = typeof window === 'undefined' ? new URLSearchParams() : new URLSearchParams(window.location.search)
+  const [section, setSection] = useState<SubSection>(
+    (['experiments', 'runs', 'studies', 'benchmarks'] as const).find((s) => s === link.get('section')) ?? 'experiments',
+  )
 
   // Experiment filters
-  const [studyFilter, setStudyFilter] = useState<string>('all')
+  const [studyFilter, setStudyFilter] = useState<string>(link.get('study') || 'all')
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [verdictFilter, setVerdictFilter] = useState<'all' | VerdictClass>('all')
   const [backendFilter, setBackendFilter] = useState<string>('all')
@@ -110,6 +118,11 @@ export function StudiesTab({
     if (!runA && runs.length >= 1) setRunA(runs[0]!.id)
     if (!runB && runs.length >= 2) setRunB(runs[1]!.id)
   }, [runs, runA, runB])
+
+  const shownRuns = useMemo(
+    () => (studyFilter === 'all' ? runs : runs.filter((r) => r.study === studyFilter)),
+    [runs, studyFilter],
+  )
 
   const studyOptions = useMemo(() => {
     const s = new Set<string>(['all'])
@@ -659,14 +672,14 @@ export function StudiesTab({
 
           {section === 'runs' ? (
             <YStack gap="$2">
-              {runs.length === 0 ? (
+              {shownRuns.length === 0 ? (
                 <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" items="center">
                   <Text fontSize="$2" color="$quiet">
-                    {t('No benchmark runs recorded yet.')}
+                    {runs.length ? t('No runs are filed under this study.') : t('No benchmark runs recorded yet.')}
                   </Text>
                 </YStack>
               ) : (
-                runs.map((run) => (
+                shownRuns.map((run) => (
                   <YStack
                     key={run.id}
                     data-slot={`run-item-${run.id}`}
@@ -686,6 +699,7 @@ export function StudiesTab({
                             {run.completion || 'unknown'}
                           </Text>
                         </XStack>
+                        <EvidenceBadge evidence={evidenceOf(run, runArtifacts.get(run.id))} />
                         {run.source_plane === 'hanzod' ? (
                           <XStack px="$2" py={2} rounded="$2" bg="$raised">
                             <Text fontSize="$1" color="$ink" fontFamily="$mono">
