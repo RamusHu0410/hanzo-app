@@ -26,7 +26,7 @@ export function HypothesisBoard({ hypotheses, studies, runs, experiments, jobs, 
     not_supported: t('Not supported'), inconclusive: t('Inconclusive'),
   }
   return (
-    <YStack data-slot="science-hypotheses" flex={1} flexBasis={420} minW={280} gap="$2" p="$3" rounded="$3" borderWidth={1} borderColor="$edge">
+    <YStack data-slot="science-hypotheses" gap="$2" p="$3" rounded="$3" borderWidth={1} borderColor="$edge">
       <Text fontSize="$3" fontWeight="600" color="$ink">{t('Hypotheses')}</Text>
       {rows.length === 0 ? <Text fontSize="$2" color="$quiet">{t('No hypothesis has been registered yet.')}</Text> : null}
       <XStack gap="$2" flexWrap="wrap">
@@ -45,7 +45,7 @@ export function HypothesisBoard({ hypotheses, studies, runs, experiments, jobs, 
                   <Text numberOfLines={3} fontSize="$1" color="$ink">{r.hypothesis.statement}</Text>
                   <Text numberOfLines={1} fontSize="$1" color="$quiet">{scientist(r.hypothesis.proposer)}</Text>
                   {r.study ? (
-                    <Button size="sm" variant="ghost" onPress={() => openStudy(r.study!)}>
+                    <Button size="sm" variant="ghost" self="flex-start" onPress={() => openStudy(r.study!)}>
                       {r.study}{r.runs ? ` · ${r.runs} ${r.runs === 1 ? t('run') : t('runs')}` : ''}
                     </Button>
                   ) : (

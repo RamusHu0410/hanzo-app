@@ -45,7 +45,9 @@ import {
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
 import { MachinesTab } from './MachinesTab'
+import { BenchmarkPanel } from './BenchmarkPanel'
 import { HypothesisBoard } from './HypothesisBoard'
+import { LatestRuns } from './LatestRuns'
 import { QueueWatch } from './QueueWatch'
 import { Scoreboard } from './Scoreboard'
 import { artifactsByRun } from './scientists'
@@ -678,13 +680,21 @@ export function Science({
       ) : null}
 
       {!initialLoading && (activeTab === 'overview' || activeTab === 'machines') ? (
-        <QueueWatch jobs={activities} workers={workers} schedules={schedules} runs={runs}
-          stale={queueStale} refreshed={queueTime} navigate={navigateTab} artifacts={artifactsOf} />
+        <QueueWatch jobs={activities} workers={workers} schedules={schedules}
+          stale={queueStale} refreshed={queueTime} navigate={navigateTab} />
       ) : null}
 
       {!initialLoading && activeTab === 'overview' ? (
-        <XStack gap="$3" flexWrap="wrap" items="stretch">
-          <Scoreboard runs={runs} hypotheses={hypotheses} claims={claims} artifacts={artifactsOf} />
+        <>
+          <XStack gap="$3" flexWrap="wrap" items="stretch">
+            <Scoreboard runs={runs} hypotheses={hypotheses} claims={claims} artifacts={artifactsOf} />
+            <BenchmarkPanel
+              benchmarks={benchmarks}
+              runs={runs}
+              artifacts={artifactsOf}
+              openAll={() => navigateTo(`${sciencePath('studies')}?section=benchmarks`)}
+            />
+          </XStack>
           <HypothesisBoard
             hypotheses={hypotheses}
             studies={studies}
@@ -693,7 +703,8 @@ export function Science({
             jobs={activities}
             openStudy={(id) => navigateTo(`${sciencePath('studies')}?study=${encodeURIComponent(id)}&section=runs`)}
           />
-        </XStack>
+          <LatestRuns runs={runs} artifacts={artifactsOf} />
+        </>
       ) : null}
 
       {!initialLoading && activeTab === 'overview' ? (

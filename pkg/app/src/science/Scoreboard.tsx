@@ -4,7 +4,7 @@ import { Text } from '@hanzo/ui'
 import { scoreboard, UNATTRIBUTED } from './scientists'
 import type { ClaimRecord, HypothesisRecord, RunRecord, ArtifactRecord } from './types'
 
-const col = { flexBasis: 64, shrink: 0, items: 'flex-end' } as const
+const col = { width: 84, shrink: 0, items: 'flex-end' } as const
 
 /**
  * Per scientist: what they filed and how much of it can be checked. A run is
@@ -30,18 +30,21 @@ export function Scoreboard({ runs, hypotheses, claims, artifacts }: {
         <>
           <XStack role="row" gap="$2" pb="$1">
             <XStack flex={1} minW={0}><Text fontSize="$1" color="$quiet">{t('Scientist')}</Text></XStack>
-            {head(t('Hypotheses'))}{head(t('Runs'))}{head(t('Full'))}{head(t('Partial'))}{head(t('Confirmed'))}
+            {head(t('Hypotheses'))}{head(t('Runs'))}{head(t('Full / partial'))}{head(t('Confirmed'))}
           </XStack>
           {rows.slice(0, 6).map((r) => (
             <XStack key={r.name} role="row" gap="$2" items="center" py="$1" borderTopWidth={1} borderColor="$edge">
               <Text role="cell" flex={1} minW={0} numberOfLines={1} fontSize="$2" color={r.name === UNATTRIBUTED ? '$quiet' : '$ink'}>
                 {r.name === UNATTRIBUTED ? t('Unattributed') : r.name}
               </Text>
-              {[r.hypotheses, r.runs, r.full, r.partial, r.confirmed].map((n, i) => (
-                <XStack key={i} {...col}>
-                  <Text role="cell" fontSize="$2" fontFamily="$mono" color={i === 3 && n > 0 ? '$bad' : '$ink'}>{n}</Text>
-                </XStack>
-              ))}
+              <XStack {...col}><Text role="cell" fontSize="$2" fontFamily="$mono" color="$ink">{r.hypotheses}</Text></XStack>
+              <XStack {...col}><Text role="cell" fontSize="$2" fontFamily="$mono" color="$ink">{r.runs}</Text></XStack>
+              <XStack {...col}>
+                <Text role="cell" fontSize="$2" fontFamily="$mono" color="$ink">
+                  {r.full} / <Text fontSize="$2" fontFamily="$mono" color={r.partial > 0 ? '$bad' : '$ink'}>{r.partial}</Text>
+                </Text>
+              </XStack>
+              <XStack {...col}><Text role="cell" fontSize="$2" fontFamily="$mono" color="$ink">{r.confirmed}</Text></XStack>
             </XStack>
           ))}
           {rows.length > 6 ? <Text fontSize="$1" color="$quiet">+{rows.length - 6} {t('more')}</Text> : null}
