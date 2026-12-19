@@ -538,6 +538,7 @@ export async function listRuns(
     completion?: string
     project?: string
     includeLocalHanzod?: boolean
+    requireCloud?: boolean
     localOrigin?: string
     maxPages?: number
     signal?: AbortSignal
@@ -553,7 +554,10 @@ export async function listRuns(
       },
       params.signal,
       params.maxPages ?? RUNS_PAGES,
-    ).catch(() => [] as unknown[]),
+    ).catch((error: unknown) => {
+      if (params.requireCloud) throw error
+      return [] as unknown[]
+    }),
     params.includeLocalHanzod ? listLocalHanzodRuns(params.localOrigin) : Promise.resolve([]),
   ])
 
