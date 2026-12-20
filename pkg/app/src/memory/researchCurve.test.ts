@@ -19,7 +19,14 @@ import {
 import { memoryTabPath, parseMemoryTab } from './api'
 import { memory, place } from '../lib/host'
 
-const SHA_QWEN4 = QWEN4_PINNED_REVISION + '000000000000000000000000'
+const SHA_QWEN4 = 'e'.repeat(64)
+const reviewed = {
+  kind: 'eval', qualification_status: 'qualified_verified',
+  verified_checks: ['server_registration_order', 'receipt_artifact_verified', 'checkpoint_measured_engine_identity',
+    'achain_receipt_settlement', 'deterministic_regrade'],
+  study: 'matched', split: 'test', max_tokens: 4096, temperature: 0,
+  dataset_digest: 'd'.repeat(64), prompt_digest: 'b'.repeat(64),
+}
 const SHA_ZEN7 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const SHA_10K = '1010101010101010101010101010101010101010101010101010101010101010'
 
@@ -30,7 +37,9 @@ function makeVerifiedSuiteRuns(
   when = '2026-12-20T10:00:00Z',
 ): ScienceRunInput[] {
   return Object.entries(stats).map(([suite, s], idx) => ({
+    ...reviewed,
     id: `run-${checkpoint}-${suite}-${idx}`,
+    baseline_run_id: checkpoint === 'zen7-10k' ? `run-zen7-current-${suite}-${idx}` : undefined,
     checkpoint,
     benchmark: suite,
     base_model_sha256: sha,
@@ -128,6 +137,7 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     const runs: ScienceRunInput[] = [
       // Valid verified Qwen4 run
       {
+        ...reviewed,
         id: 'ok-qwen4-aime',
         system: QWEN4_PINNED_REF,
         benchmark: 'AIME 2025',
@@ -200,7 +210,8 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     const qwen4 = snap.checkpoints[0]
     expect(qwen4.status).toBe('partial')
     expect(qwen4.measuredSuites).toBe(1)
-    expect(qwen4.accuracy).toBeCloseTo(21 / 30, 6)
+    expect(qwen4.accuracy).toBeNull()
+    expect(qwen4.suites.aime2025.accuracy).toBeCloseTo(21 / 30, 6)
     expect(qwen4.ttftP50Ms).toBe(145)
     expect(qwen4.throughputTokS).toBe(52.4)
     expect(qwen4.wallTimeMs).toBe(8100)
@@ -212,6 +223,35 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
       expect(row.status).toBe('PENDING')
       expect(row.accuracy).toBeNull()
     }
+  })
+
+  test('rejects self-labels, partial digests, client claims and simulated runs', () => {
+    const [control] = makeVerifiedSuiteRuns('zen7-current', SHA_ZEN7, { IFBench: { k: 70, n: 100 } })
+    for (const override of [
+      { qualification_status: undefined, verified: true }, { qualification_status: 'candidate_consistent' },
+      { kind: 'training' }, { verified_checks: ['checkpoint_measured_engine_identity'] },
+      { base_model_sha256: 'a1b2c3d4' }, { base_model_sha256: QWEN4_PINNED_REVISION },
+      { unchecked_claims: ['deterministic_regrade'] }, { unchecked_claims: 'none' },
+      { anti_forgery_reasons: ['MISMATCH'] }, { synthetic_unit_test: true }, { confined: false },
+      { completion: 'partial' }, { total: 32 }, { pass_rate: 0.99 }, { correct: 1.5 },
+    ]) expect(aggregateCurveFromRuns([{ ...control, ...override }]).verifiedRunCount).toBe(0)
+    const measures = [{ metric: 'accuracy', n: 100, of: 100, value: 0.7 }]
+    const snap = aggregateCurveFromRuns([{ ...control, correct: null, measures }])
+    expect(snap.checkpoints[1].suites.ifbench.accuracy).toBe(0.7)
+    expect(snap.checkpoints[1].suites.ifbench.wilson95).toBeNull()
+  })
+
+  test('ignores upstream verification unless Science binds its review to this run', async () => {
+    const [run] = makeVerifiedSuiteRuns('zen7-current', SHA_ZEN7, { IFBench: { k: 70, n: 100 } })
+    const data = async (summary?: object) => {
+      const payload = { upstream: { data: [run] }, run_meta: { [run.id!]: summary } }
+      const fetchImpl = async () => new Response(JSON.stringify(payload))
+      return aggregateCurveFromRuns(await fetchScienceRuns('https://api.hanzo.ai', 'test', { fetchImpl }))
+    }
+    expect((await data()).verifiedRunCount).toBe(0)
+    expect((await data({ ...reviewed, run_id: 'someone-else' })).verifiedRunCount).toBe(0)
+    expect((await data({ ...reviewed, run_id: run.id, unchecked_claims: ['unsettled'] })).verifiedRunCount).toBe(0)
+    expect((await data({ ...reviewed, run_id: run.id })).verifiedRunCount).toBe(1)
   })
 
   test('locks 10K -> 100K gate when incomplete, non-significant, or regressed, and unlocks when all 4 suites lift with p < 0.05', () => {
@@ -269,6 +309,16 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     expect(tenKRow.status).toBe('measured')
     expect(tenKRow.wilson95).not.toBeNull()
     expect(tenKRow.wilson95!.n).toBe(368)
+    expect(tenKRow.accuracy).toBeCloseTo(256 / 368, 7)
+    for (const diff of [
+      { baseline_run_id: 'wrong' }, { dataset_digest: '0'.repeat(64) }, { prompt_digest: '' },
+      { max_tokens: 8192 }, { temperature: 1 }, { study: 'other' }, { split: 'dev' },
+      { discordant_b: 25 }, { discordant_b: undefined, mcnemar_p: 0.001 }, { base_model_sha256: SHA_ZEN7 },
+    ]) {
+      const altered = [...winning10k]
+      altered[0] = { ...altered[0], ...diff }
+      expect(aggregateCurveFromRuns([...zen7Base, ...altered]).promotionGate.status).toBe('locked')
+    }
   })
 })
 
@@ -378,7 +428,7 @@ describe('live /v1/science/runs, /v1/learning/identity & gpu-jobs dispatch', () 
     const fetchRuns: typeof fetch = async (url, init) => {
       expect(String(url)).toBe('https://api.hanzo.ai/v1/science/runs')
       expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-abc')
-      return new Response(JSON.stringify({ data: [{ id: 'r1' }] }), { status: 200 })
+      return new Response(JSON.stringify({ upstream: { data: [{ id: 'r1' }] } }), { status: 200 })
     }
     const rows = await fetchScienceRuns('https://api.hanzo.ai', 'tok-abc', { fetchImpl: fetchRuns })
     expect(rows).toHaveLength(1)

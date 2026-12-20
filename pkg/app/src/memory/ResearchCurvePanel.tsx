@@ -122,6 +122,7 @@ export function ResearchCurvePanel({
     try {
       setRuns(await fetchScienceRuns(resolvedApiBase, bearer(), { org: org() }))
     } catch (err) {
+      setRuns([])
       setRunsError(err instanceof Error ? err.message : 'Unable to reach /v1/science/runs')
     } finally {
       setRunsLoading(false)
@@ -189,12 +190,12 @@ export function ResearchCurvePanel({
           <YStack gap="$0.5" minW={220} flex={1}>
             <XStack items="center" gap="$2" flexWrap="wrap">
               <FlaskConical size={16} aria-hidden />
-              <Text fontSize="$3" fontWeight="600" color="$ink">{t('Open Network Research — 6-Checkpoint SOTA Curve')}</Text>
+              <Text fontSize="$3" fontWeight="600" color="$ink">{t('Open Research · Checkpoint comparison')}</Text>
               <StatusPill label={`${curve.measuredCheckpointCount}/6 measured`} strong={curve.measuredCheckpointCount > 0} />
               <StatusPill slot="promotion-gate-badge" label={gateReady ? '10K -> 100K: READY' : '10K -> 100K: LOCKED'} strong={gateReady} />
             </XStack>
             <Text fontSize="$2" color="$quiet">
-              {t('Live verified runs from /v1/science/runs across AIME 2025, IFBench, GPQA Diamond & OSS-40 Replication. Unmeasured checkpoints stay PENDING.')}
+              {t('Only independently verified evaluations appear here. A pooled score requires all four suites on the same checkpoint.')}
             </Text>
           </YStack>
 
@@ -233,7 +234,7 @@ export function ResearchCurvePanel({
           <XStack items="center" gap="$2">
             {gateReady ? <Unlock size={15} aria-hidden /> : <Lock size={15} aria-hidden />}
             <Text fontSize="$2" fontWeight="600" color="$ink">
-              {t('10K -> 100K Promotion Gate')}: {gateReady ? t('Ready') : t('Locked')}
+              {t('10K → 100K comparison')}: {gateReady ? t('Ready') : t('Locked')}
             </Text>
           </XStack>
           <Text fontSize="$1" fontFamily="$mono" color="$soft">{curve.promotionGate.reasons[0]}</Text>
@@ -249,7 +250,7 @@ export function ResearchCurvePanel({
               {RESEARCH_CURVE_SUITES.map((s) => (
                 <Text key={s.id} width={76} fontSize="$1" fontFamily="$mono" color="$soft">{s.shortLabel}</Text>
               ))}
-              <Text width={128} fontSize="$1" fontFamily="$mono" color="$soft">{t('Macro + 95% CI')}</Text>
+              <Text width={128} fontSize="$1" fontFamily="$mono" color="$soft">{t('Pooled · 95% CI')}</Text>
               <Text width={78} fontSize="$1" fontFamily="$mono" color="$soft">{t('McNemar p')}</Text>
               <Text width={72} fontSize="$1" fontFamily="$mono" color="$soft">{t('p50 TTFT')}</Text>
               <Text width={64} fontSize="$1" fontFamily="$mono" color="$soft">{t('tok/s')}</Text>

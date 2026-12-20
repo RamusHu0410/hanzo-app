@@ -90,10 +90,10 @@ const WILSON_Z = 1.959963984540054
 const asRec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const asStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const asNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const normRate = (v: number | null, pct = false): number | null =>
-  v === null || v < 0 ? null : pct || (v > 1 && v <= 100) ? Math.min(1, v / 100) : v <= 1 ? v : null
+const digest = (v: unknown) => /^[a-f0-9]{64}$/i.test(asStr(v)) ? asStr(v).toLowerCase() : null
+const rate = (n: number | null) => n !== null && n >= 0 && n <= 1 ? n : null
 const findMeasure = (ms: readonly ScienceRunMeasure[] | undefined, re: RegExp) =>
-  Array.isArray(ms) ? ms.find((m) => typeof m?.metric === 'string' && re.test(m.metric) && Number.isFinite(m.value)) ?? null : null
+  Array.isArray(ms) ? ms.find((m) => (!m?.category || m.category === 'all') && typeof m?.metric === 'string' && re.test(m.metric) && Number.isFinite(m.value)) ?? null : null
 const meanOrNull = (xs: Array<number | null>): number | null => {
   const valid = xs.filter((v): v is number => v !== null && Number.isFinite(v))
   return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null
@@ -103,35 +103,35 @@ const iamHeaders = (token: string | null, orgId: string | null | undefined, extr
 })
 
 export function wilson95(correct: number, total: number): WilsonInterval | null {
-  if (!Number.isFinite(correct) || !Number.isFinite(total) || total <= 0 || correct < 0 || correct > total) return null
+  if (!Number.isSafeInteger(correct) || !Number.isSafeInteger(total) || total <= 0 || correct < 0 || correct > total) return null
   const p = correct / total, z2 = WILSON_Z * WILSON_Z, denom = 1 + z2 / total
   const center = (p + z2 / (2 * total)) / denom
   const half = (WILSON_Z * Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total))) / denom
   return { lo: Math.max(0, center - half), hi: Math.min(1, center + half), center, k: correct, n: total }
 }
 
-function logFact(n: number): number { let s = 0; for (let i = 2; i <= n; i++) s += Math.log(i); return s }
-
-/** Exact two-sided McNemar binomial p-value for discordant pairs (b, c). */
+/** Two-sided exact binomial tail. Accumulate in log space for large discordant sets. */
 export function exactMcNemarP(b: number, c: number): number | null {
-  if (!Number.isInteger(b) || !Number.isInteger(c) || b < 0 || c < 0) return null
   const n = b + c
-  if (n === 0) return 1
-  const k = Math.min(b, c), base = logFact(n) + n * Math.log(0.5)
-  let tail = 0
-  for (let i = 0; i <= k; i++) tail += Math.exp(base - logFact(i) - logFact(n - i))
+  if (!Number.isSafeInteger(b) || !Number.isSafeInteger(c) || b < 0 || c < 0 || n > 1_000_000) return null
+  if (Math.abs(b - c) <= 1) return 1
+  let logTerm = -n * Math.LN2, tail = Math.exp(logTerm)
+  for (let i = 1; i <= Math.min(b, c); i++) {
+    logTerm += Math.log((n - i + 1) / i)
+    tail += Math.exp(logTerm)
+  }
   return Math.min(1, 2 * tail)
 }
 
 function extractDigest(run: ScienceRunInput): string | null {
-  const idObj = asRec(run.identity), prov = asRec(run.provenance), meta = asRec(run.meta)
-  for (const v of [
-    run.base_model_sha256, run.checkpoint_sha256, run.model_sha256, run.weights_sha256,
-    idObj.base_model_sha256, idObj.checkpoint_sha256, idObj.weights_sha256,
-    prov.base_model_sha256, prov.checkpoint_sha256, meta.base_model_sha256, meta.checkpoint_sha256,
-  ]) { const s = asStr(v); if (s.length >= 8) return s }
-  return null
+  return digest(run.checkpoint_sha256 ?? run.base_model_sha256)
 }
+
+const requiredChecks = [
+  'server_registration_order', 'receipt_artifact_verified', 'checkpoint_measured_engine_identity',
+  'achain_receipt_settlement', 'deterministic_regrade',
+]
+const unresolved = (v: unknown) => v !== undefined && (!Array.isArray(v) || v.length > 0)
 
 function classifyExclusion(run: ScienceRunInput): keyof CurveExclusionCounts | null {
   const meta = asRec(run.meta), prov = asRec(run.provenance)
@@ -139,7 +139,7 @@ function classifyExclusion(run: ScienceRunInput): keyof CurveExclusionCounts | n
   if (rev === 'retracted' || status === 'retracted' || run.retracted === true || run.canonical === false || run.historical === true || meta.historical === true) return 'retracted'
   const mode = asStr(run.serving_mode || meta.serving_mode).toLowerCase()
   const aliasHay = [
-    run.endpoint, run.base_url, run.served_via, run.notes, meta.endpoint, meta.served_via,
+    run.endpoint, run.endpoint_url, run.url_class, run.base_url, run.served_via, run.notes, meta.endpoint, meta.served_via,
     prov.endpoint, prov.served_via, ...(Array.isArray(run.tags) ? run.tags : []),
   ].map(asStr).join(' ')
   if (
@@ -148,7 +148,12 @@ function classifyExclusion(run: ScienceRunInput): keyof CurveExclusionCounts | n
     mode === 'alias' || mode === 'gateway' || GATEWAY_ALIAS_RE.test(aliasHay)
   ) return 'gatewayAlias'
   if (run.verified === false || run.identity_verified === false || run.checkpoint_verified === false || meta.verified === false || prov.verified === false) return 'unverified'
-  if (!extractDigest(run) && run.verified !== true && run.identity_verified !== true) return 'unverified'
+  if (!asStr(run.id) || !extractDigest(run) || run.kind !== 'eval' ||
+      run.qualification_status !== 'qualified_verified' || unresolved(run.unchecked_claims) ||
+      unresolved(run.anti_forgery_reasons) || run.confined === false || run.synthetic === true ||
+      run.synthetic_unit_test === true || (run.completion && run.completion !== 'complete')) return 'unverified'
+  const checks = run.verified_checks
+  if (!Array.isArray(checks) || !requiredChecks.every((check) => checks.includes(check))) return 'unverified'
   return null
 }
 
@@ -187,7 +192,8 @@ const emptyCell = (suiteId: CurveSuiteId): SuiteMetricCell => ({
 
 export function aggregateCurveFromRuns(runs: readonly ScienceRunInput[]): ResearchCurveSnapshot {
   const excluded: CurveExclusionCounts = { retracted: 0, gatewayAlias: 0, unverified: 0, unmatched: 0 }
-  const cells = new Map<string, { ts: number; cell: SuiteMetricCell }>()
+  const cells = new Map<string, { ts: number; cell: SuiteMetricCell; source: ScienceRunInput }>()
+  const versions = new Map<string, Set<string>>()
   let verifiedRunCount = 0
 
   for (const run of runs) {
@@ -196,28 +202,36 @@ export function aggregateCurveFromRuns(runs: readonly ScienceRunInput[]): Resear
     const ckpt = matchCheckpointId(run), suite = matchSuiteId(run)
     if (!ckpt || !suite) { excluded.unmatched++; continue }
 
-    const accM = findMeasure(run.measures, /^(accuracy_pct|accuracy|pass_rate|strict_prompt_acc|score)$/i)
-    const correct = asNum(run.correct) ?? asNum(run.passed) ?? asNum(accM?.n)
-    const total = asNum(run.total) ?? asNum(run.questions) ?? asNum(accM?.of)
-    const rawAcc = asNum(run.accuracy) ?? asNum(run.pass_rate) ?? asNum(run.score) ?? asNum(accM?.value)
-    const isPct = Boolean(accM?.metric?.toLowerCase().includes('pct'))
-    const accuracy = normRate(rawAcc, isPct) ?? (correct !== null && total !== null && total > 0 ? Math.min(1, Math.max(0, correct / total)) : null)
-    if (accuracy === null) { excluded.unmatched++; continue }
-
+    if (ckpt === 'qwen4-35b' && ![run.version, run.system, run.base_model_ref].some((v) =>
+      v === QWEN4_PINNED_REF || v === QWEN4_PINNED_REVISION)) { excluded.unverified++; continue }
+    const accM = findMeasure(run.measures, /^(accuracy_pct|accuracy|pass_rate|strict_prompt_acc)$/i)
+    // Measure.n counts observations, never successes. A rounded percentage cannot recover k.
+    const correct = asNum(run.correct) ?? asNum(run.passed) ?? asNum(findMeasure(run.measures, /^correct$/i)?.value)
+    const total = asNum(run.total) ?? asNum(run.questions) ?? asNum(accM?.of) ?? asNum(accM?.n)
+    const reported = asNum(run.accuracy) ?? asNum(run.pass_rate) ??
+      (accM ? accM.value / (accM.metric.toLowerCase().endsWith('_pct') ? 100 : 1) : null)
+    const ci = correct !== null && total !== null ? wilson95(correct, total) : null
+    const accuracy = ci ? ci.k / ci.n : rate(reported)
+    if (accuracy === null || (correct !== null && !ci) ||
+        (reported !== null && (rate(reported) === null || Math.abs(reported - accuracy) > 0.00005)) ||
+        (total !== null && (!Number.isSafeInteger(total) || total <= 0 ||
+          [run.questions, run.answered, accM?.of, accM?.n].some((n) => n != null && n !== total)))) {
+      excluded.unmatched++
+      continue
+    }
+    const discB = asNum(run.discordant_b), discC = asNum(run.discordant_c)
+    const mcnemarP = discB !== null && discC !== null && total !== null && discB + discC <= total
+      ? exactMcNemarP(discB, discC) : null
+    const shas = versions.get(ckpt) ?? new Set<string>()
+    versions.set(ckpt, shas.add(extractDigest(run)!))
     verifiedRunCount++
-    const ciLo = normRate(asNum(run.ci_lo) ?? asNum(accM?.lo), isPct), ciHi = normRate(asNum(run.ci_hi) ?? asNum(accM?.hi), isPct)
-    const ci = ciLo !== null && ciHi !== null && ciLo <= ciHi
-      ? { lo: ciLo, hi: ciHi, center: accuracy, k: correct ?? 0, n: total ?? 0 }
-      : (correct !== null && total !== null ? wilson95(correct, total) : null)
-    const discB = asNum(run.discordant_b), discC = asNum(run.discordant_c), repP = asNum(run.mcnemar_p) ?? asNum(run.p_value)
-    const mcnemarP = repP !== null && repP >= 0 && repP <= 1 ? repP : (discB !== null && discC !== null ? exactMcNemarP(Math.round(discB), Math.round(discC)) : null)
     const wallS = asNum(run.wall_time_s), recordedAt = asStr(run.ended || run.recorded_at || run.when) || null
     const ts = recordedAt ? (Date.parse(recordedAt) || 0) : 0
     const key = `${ckpt}:${suite}`, prev = cells.get(key)
     if (prev && prev.ts > ts) continue
 
     cells.set(key, {
-      ts,
+      ts, source: run,
       cell: {
         suiteId: suite, status: 'measured', runId: asStr(run.id || run.run_id) || null,
         accuracy, correct, total, wilson95: ci, mcnemarP, discordantB: discB, discordantC: discC,
@@ -234,20 +248,33 @@ export function aggregateCurveFromRuns(runs: readonly ScienceRunInput[]): Resear
     const suites = Object.fromEntries(entries) as Record<CurveSuiteId, SuiteMetricCell>
     const measured = entries.map(([, c]) => c).filter((c) => c.status === 'measured')
     const status = measured.length === 0 ? 'PENDING' : measured.length === RESEARCH_CURVE_SUITES.length ? 'measured' : 'partial'
-    const allCounts = measured.length > 0 && measured.every((c) => c.correct !== null && c.total !== null && c.total > 0)
+    const consistent = versions.get(def.id)?.size === 1
+    const allCounts = consistent && measured.length === RESEARCH_CURVE_SUITES.length && measured.every((c) => c.correct !== null && c.total !== null && c.total > 0)
     const pooledWilson = allCounts
       ? wilson95(measured.reduce((a, c) => a + (c.correct ?? 0), 0), measured.reduce((a, c) => a + (c.total ?? 0), 0))
-      : (measured.length === 1 ? measured[0].wilson95 : null)
-    const allDisc = measured.length > 0 && measured.every((c) => c.discordantB !== null && c.discordantC !== null)
-    const pVals = measured.map((c) => c.mcnemarP).filter((p): p is number => p !== null)
-    const mcnemarP = allDisc
-      ? exactMcNemarP(Math.round(measured.reduce((a, c) => a + (c.discordantB ?? 0), 0)), Math.round(measured.reduce((a, c) => a + (c.discordantC ?? 0), 0)))
-      : (pVals.length ? Math.max(...pVals) : null)
+      : null
+    const paired = allCounts && measured.every((c) => {
+      const a = cells.get(`zen7-current:${c.suiteId}`), b = cells.get(`${def.id}:${c.suiteId}`)
+      if (!a || !b || a.cell.correct === null || a.cell.total !== c.total ||
+          c.correct === null || c.total === null || c.mcnemarP === null ||
+          c.discordantB === null || c.discordantC === null) return false
+      return versions.get('zen7-current')?.size === 1 && b.source.baseline_run_id === a.cell.runId &&
+        a.cell.runId !== c.runId && asStr(a.source.study) !== '' && a.source.study === b.source.study &&
+        asStr(a.source.split) !== '' && a.source.split === b.source.split && digest(a.source.dataset_digest) !== null &&
+        a.source.dataset_digest === b.source.dataset_digest && digest(a.source.prompt_digest) !== null &&
+        a.source.prompt_digest === b.source.prompt_digest && asNum(a.source.max_tokens) !== null &&
+        asNum(a.source.temperature) !== null && a.source.max_tokens === b.source.max_tokens &&
+        a.source.temperature === b.source.temperature && c.discordantB <= c.total - a.cell.correct &&
+        c.discordantC <= a.cell.correct && c.discordantB - c.discordantC === c.correct - a.cell.correct
+    })
+    const mcnemarP = paired
+      ? exactMcNemarP(measured.reduce((n, c) => n + c.discordantB!, 0), measured.reduce((n, c) => n + c.discordantC!, 0))
+      : null
     return {
       ...def, status, measuredSuites: measured.length, totalSuites: RESEARCH_CURVE_SUITES.length,
-      accuracy: meanOrNull(measured.map((c) => c.accuracy)), wilson95: pooledWilson, mcnemarP,
+      accuracy: pooledWilson ? pooledWilson.k / pooledWilson.n : null, wilson95: pooledWilson, mcnemarP,
       ttftP50Ms: meanOrNull(measured.map((c) => c.ttftP50Ms)), throughputTokS: meanOrNull(measured.map((c) => c.throughputTokS)),
-      wallTimeMs: meanOrNull(measured.map((c) => c.wallTimeMs)), baseModelSha256: measured.find((c) => c.baseModelSha256)?.baseModelSha256 ?? null, suites,
+      wallTimeMs: meanOrNull(measured.map((c) => c.wallTimeMs)), baseModelSha256: consistent ? measured[0].baseModelSha256 : null, suites,
     }
   })
 
@@ -256,11 +283,15 @@ export function aggregateCurveFromRuns(runs: readonly ScienceRunInput[]): Resear
   let matchedSuites = 0, regressedSuite: string | null = null
   for (const s of RESEARCH_CURVE_SUITES) {
     const a = cur.suites[s.id], b = tenK.suites[s.id]
-    if (a.status === 'measured' && b.status === 'measured') { matchedSuites++; if ((b.accuracy ?? 0) + 1e-9 < (a.accuracy ?? 0)) regressedSuite = s.label }
+    if (a.status === 'measured' && b.status === 'measured') {
+      const source = cells.get(`zen7-10k:${s.id}`)?.source
+      if (source?.baseline_run_id === a.runId && a.total === b.total) matchedSuites++
+      if ((b.accuracy ?? 0) + 1e-9 < (a.accuracy ?? 0)) regressedSuite = s.label
+    }
   }
   const deltaAccuracy = cur.accuracy !== null && tenK.accuracy !== null ? tenK.accuracy - cur.accuracy : null
   if (matchedSuites < RESEARCH_CURVE_SUITES.length) reasons.push(`Matched 4-suite verification incomplete (${matchedSuites}/${RESEARCH_CURVE_SUITES.length})`)
-  if (deltaAccuracy === null || deltaAccuracy <= 0) reasons.push('Zen 7 + 10K requires positive macro accuracy lift over Zen 7 current')
+  if (deltaAccuracy === null || deltaAccuracy <= 0) reasons.push('Zen 7 + 10K requires positive pooled accuracy lift over Zen 7 current')
   if (regressedSuite) reasons.push(`Suite regression detected on ${regressedSuite}`)
   if (tenK.mcnemarP === null || tenK.mcnemarP >= 0.05) reasons.push('Paired exact McNemar p < 0.05 required before unlocking 100K')
 
@@ -336,9 +367,18 @@ export async function fetchScienceRuns(
   })
   if (!res.ok) throw new Error(`Science runs HTTP ${res.status}`)
   const body = (await res.json()) as unknown
-  if (Array.isArray(body)) return body as ScienceRunInput[]
-  const obj = asRec(body)
-  return Array.isArray(obj.data) ? (obj.data as ScienceRunInput[]) : Array.isArray(obj.runs) ? (obj.runs as ScienceRunInput[]) : []
+  const obj = asRec(body), data = asRec(obj.upstream).data, summaries = asRec(obj.run_meta)
+  if (!Array.isArray(data)) throw new Error('Missing Science run ledger')
+  return data.map((raw) => {
+    const row = asRec(raw), id = asStr(row.id), summary = asRec(summaries[id])
+    // Bind the private Science service's independent review by ID. Never trust an upstream self-label.
+    const consistent = id && summary.run_id === id && (!row.kind || row.kind === summary.kind) &&
+      (!row.qualification_status || row.qualification_status === summary.qualification_status) &&
+      !unresolved(row.unchecked_claims) && !unresolved(row.anti_forgery_reasons)
+    return { ...row, kind: summary.kind, qualification_status: consistent ? summary.qualification_status : null,
+      verified_checks: summary.verified_checks, unchecked_claims: summary.unchecked_claims,
+      anti_forgery_reasons: summary.anti_forgery_reasons }
+  })
 }
 
 const offlineIdentity = (engineUrl: string, error: string): LocalEngineIdentity => ({
@@ -359,7 +399,7 @@ export async function probeLocalEngineIdentity(
       online: true, engineUrl: cleanUrl, modelId: asStr(obj.model_id || obj.model) || null,
       baseModelSha256: asStr(obj.base_model_sha256 || obj.checkpoint_sha256) || null,
       weightsSha256: asStr(obj.weights_sha256) || null, tokenizerSha256: asStr(obj.tokenizer_sha256) || null,
-      quantization: asStr(obj.quantization) || null, engineBuild: asStr(obj.engine_build || obj.build || obj.version) || null,
+      quantization: asStr(obj.quantization) || null, engineBuild: asStr(obj.engine_build || obj.engine_version || obj.build || obj.version) || null,
       overlayRev, mvccRev: asNum(obj.mvcc_rev) ?? overlayRev, error: null,
     }
   } catch (err) { return offlineIdentity(cleanUrl, err instanceof Error ? err.message : 'Local engine unreachable') }
@@ -387,6 +427,7 @@ export async function dispatchOpenResearchActivity(
     })
     if (!res.ok) return fail('error', `Dispatch failed (HTTP ${res.status})`)
     const obj = asRec(await res.json()), activityId = asStr(obj.activityId || obj.activity_id || obj.id || obj.workflow_id) || null
+    if (!activityId) return fail('error', 'Cloud did not return a queue receipt.')
     return {
       ok: true, action, namespace: GPU_JOBS_NAMESPACE, activityId,
       runId: asStr(obj.runId || obj.run_id) || activityId, status: asStr(obj.status || obj.state) || 'queued', error: null,

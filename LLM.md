@@ -1071,3 +1071,7 @@ hanzo.ai: its marketing site, the gate in front of `App` (`_web.tsx`), the plan 
 hanzo.team: its landing, sign-up, sign-in gate, the `/agents` page, and its own
 `lib/host` (BRAND, BOOKING), `lib/auth/client` (its sign-in flow) and
 `lib/analytics/tags` (its GA4/Pixel boot).
+
+## Research results
+
+The checkpoint curve joins Science's `upstream.data` and `run_meta` by run ID. Only independently reviewed evaluations with no outstanding claims contribute. Keep per-suite observations separate from successes. Pool Wilson counts across complete suites only and require the same baseline items and settings for paired comparisons.
