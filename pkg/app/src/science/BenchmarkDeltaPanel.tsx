@@ -318,7 +318,7 @@ export function BenchmarkDeltaPanel({
                         ) : row.direction === 'loss' ? (
                           <ArrowDownRight size={12} color="var(--state-error)" aria-hidden />
                         ) : (
-                          <Minus size={12} color="var(--text-quiet)" aria-hidden />
+                          <Minus size={12} color="var(--muted-foreground)" aria-hidden />
                         )}
                         <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color={deltaColor}>
                           {row.delta !== null ? formatDelta(row.delta, row.unit) : t('baseline')}
