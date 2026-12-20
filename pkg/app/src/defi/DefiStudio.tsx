@@ -49,6 +49,7 @@ import {
   buildHmemDepositMeteringCreditTx,
   buildHmemWithdrawTx,
   buildHmemWithdrawUnusedCreditTx,
+  buildMarketDepositCreditTx,
   connectExternalWallet,
   createPqWallet,
   detectExternalEvmProvider,
@@ -87,6 +88,7 @@ import {
   quoteConstantProductSwap,
   readHmemClaimable,
   readHmemMeteringBalance,
+  readMarketHasAccess,
   sendTxViaExternalProvider,
   signAndBroadcastPqTx,
   type AmmPool,
@@ -258,6 +260,9 @@ export function DefiStudio({
   const [hmemLookupBalanceWei, setHmemLookupBalanceWei] = useState<bigint | null>(null)
   const [hmemDepositAmount, setHmemDepositAmount] = useState('')
   const [hmemWithdrawAmount, setHmemWithdrawAmount] = useState('')
+  const [marketAssetId, setMarketAssetId] = useState('')
+  const [marketHasAccess, setMarketHasAccess] = useState<boolean | null>(null)
+  const [marketCreditAmount, setMarketCreditAmount] = useState('')
 
   // Send form
   const [sendTo, setSendTo] = useState('')
@@ -761,6 +766,35 @@ export function DefiStudio({
       if (res) setHmemWithdrawAmount('')
     } catch (err) {
       setBanner({ kind: 'err', text: err instanceof Error ? err.message : t('Invalid withdraw input.') })
+    }
+  }
+
+  const handleCheckMarketAccess = async () => {
+    if (!isValidAddress(hmemMarketAddress) || !activeAddress || !/^\d+$/.test(marketAssetId.trim())) {
+      setBanner({ kind: 'err', text: t('Enter a valid Market.sol contract address and numeric asset ID.') })
+      return
+    }
+    try {
+      const ok = await readMarketHasAccess(hmemMarketAddress, BigInt(marketAssetId.trim()), activeAddress, ctx())
+      setMarketHasAccess(ok)
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : t('Failed to read hasAccess.') })
+    }
+  }
+
+  const handleMarketDepositCredit = async () => {
+    if (!isValidAddress(hmemMarketAddress) || !/^\d+$/.test(marketAssetId.trim()) || !marketCreditAmount.trim()) {
+      setBanner({ kind: 'err', text: t('Enter Market.sol contract, numeric asset ID, and $AI credit amount.') })
+      return
+    }
+    try {
+      const valueWei = parseUnits(marketCreditAmount, HANZO_NATIVE_DECIMALS)
+      const res = await signAndSend(
+        buildMarketDepositCreditTx(hmemMarketAddress, BigInt(marketAssetId.trim()), valueWei, activeAddress ?? undefined),
+      )
+      if (res) setMarketCreditAmount('')
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : t('Invalid credit deposit.') })
     }
   }
 
@@ -1815,7 +1849,7 @@ export function DefiStudio({
                   </Text>
                 </XStack>
                 <Text fontSize="$2" color="$soft">
-                  {t('Reads claimable(addr) (0x402914f5) and meteringBalance(bankId, addr) (0x19b862ca) live from Hanzo L1 via /v1/chain/hanzo/rpc.')}
+                  {t('Reads claimable(addr) (0x402914f5), withdraw() (0x3ccfd60b), Market.sol hasAccess/depositCredit (0xced14198 / 0x61f5151d), and meteringBalance(bankId, addr) (0x19b862ca) live via /v1/chain/hanzo/rpc.')}
                 </Text>
 
                 <XStack gap="$2" flexWrap="wrap">
@@ -1963,6 +1997,48 @@ export function DefiStudio({
                     {t('Withdraw unused')}
                   </Button>
                 </XStack>
+
+                <Separator />
+
+                <Text fontSize="$2" fontWeight="600" color="$ink">
+                  {t('Unified Market.sol Asset Access & Credit (0xced14198 / 0x61f5151d)')}
+                </Text>
+                <XStack gap="$2" flexWrap="wrap" items="center">
+                  <Input
+                    flex={1}
+                    minW={150}
+                    size="sm"
+                    placeholder={t('Numeric asset ID')}
+                    value={marketAssetId}
+                    onChangeText={setMarketAssetId}
+                  />
+                  <Button size="sm" variant="outline" onClick={() => void handleCheckMarketAccess()}>
+                    {t('Check access')}
+                  </Button>
+                  <Input
+                    flex={1}
+                    minW={150}
+                    size="sm"
+                    placeholder={t('Deposit credit ($AI)')}
+                    value={marketCreditAmount}
+                    onChangeText={setMarketCreditAmount}
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={submitting || !isValidAddress(hmemMarketAddress) || activeSignerMode === 'none'}
+                    onClick={() => void handleMarketDepositCredit()}
+                  >
+                    {t('Deposit asset credit')}
+                  </Button>
+                </XStack>
+                {marketHasAccess !== null ? (
+                  <Text fontSize="$2" color="$ink">
+                    {marketHasAccess
+                      ? t('Asset #{id}: active on-chain license/access confirmed.', { id: marketAssetId })
+                      : t('Asset #{id}: no on-chain access for this wallet.', { id: marketAssetId })}
+                  </Text>
+                ) : null}
               </YStack>
             </YStack>
           ) : null}

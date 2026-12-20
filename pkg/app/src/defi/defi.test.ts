@@ -3,6 +3,7 @@ import {
   buildHmemDepositMeteringCreditTx,
   buildHmemWithdrawTx,
   buildHmemWithdrawUnusedCreditTx,
+  buildMarketDepositCreditTx,
   connectExternalWallet,
   createPqWallet,
   DEFI_SELECTORS,
@@ -14,6 +15,10 @@ import {
   encodeHmemMeteringBalance,
   encodeHmemWithdraw,
   encodeHmemWithdrawUnusedCredit,
+  encodeMarketBuyAsset,
+  encodeMarketDepositCredit,
+  encodeMarketHasAccess,
+  encodeMarketPurchaseLicense,
   encodePoaiClaimRewards,
   encodePoaiStake,
   encodePoaiUnstake,
@@ -37,6 +42,7 @@ import {
   HANZO_CHAIN_ID,
   HANZO_CHAIN_ID_HEX,
   HANZO_GOVERNANCE_CONTRACTS,
+  HANZO_MARKET_SELECTORS,
   hanzoAmmGraphqlUrl,
   hanzoChainRpcUrl,
   hanzoIndexerUrl,
@@ -49,6 +55,7 @@ import {
   quoteConstantProductSwap,
   readHmemClaimable,
   readHmemMeteringBalance,
+  readMarketHasAccess,
   signAndBroadcastPqTx,
   type Eip1193ProviderLike,
 } from './api'
@@ -137,6 +144,20 @@ describe('Unit conversions & ABI calldata encoding', () => {
     const unusedTx = buildHmemWithdrawUnusedCreditTx(MARKET, 'hanzo-bank', 500n, ALICE)
     expect(unusedTx.data?.startsWith('0x0804da9c')).toBe(true)
     expect(unusedTx.valueWei).toBe(0n)
+
+    expect(HANZO_MARKET_SELECTORS.claimable).toBe('0x402914f5')
+    expect(HANZO_MARKET_SELECTORS.withdraw).toBe('0x3ccfd60b')
+    expect(HANZO_MARKET_SELECTORS.buyAsset).toBe('0x110d35b8')
+    expect(HANZO_MARKET_SELECTORS.purchaseLicense).toBe('0xc8a028a8')
+    expect(HANZO_MARKET_SELECTORS.depositCredit).toBe('0x61f5151d')
+    expect(HANZO_MARKET_SELECTORS.hasAccess).toBe('0xced14198')
+    expect(encodeMarketBuyAsset(42n)).toBe(`0x110d35b8${'0'.repeat(62)}2a`)
+    expect(encodeMarketPurchaseLicense(42n)).toBe(`0xc8a028a8${'0'.repeat(62)}2a`)
+    expect(encodeMarketDepositCredit(42n)).toBe(`0x61f5151d${'0'.repeat(62)}2a`)
+    expect(encodeMarketHasAccess(42n, ALICE)).toBe(`0xced14198${'0'.repeat(62)}2a${'0'.repeat(24)}${'1'.repeat(40)}`)
+    const creditTx = buildMarketDepositCreditTx(MARKET, 42n, 1000n, ALICE)
+    expect(creditTx.data).toBe(`0x61f5151d${'0'.repeat(62)}2a`)
+    expect(creditTx.valueWei).toBe(1000n)
   })
 
   test('ERC-20, AMM Swap/Liquidity, PoAI Staking, and $SI Governance calldata builders', () => {
@@ -257,6 +278,7 @@ describe('Live RPC, AMM GraphQL, Indexer, $SI Governance, HmemMarket, and PQ Sig
     expect(await ethSendRawTransaction('0x50deadbeef', ctx)).toBe(`0x${'c'.repeat(64)}`)
     expect(await readHmemClaimable(MARKET, ALICE, ctx)).toBe(42n)
     expect(await readHmemMeteringBalance(MARKET, 'bank-1', ALICE, ctx)).toBe(42n)
+    expect(await readMarketHasAccess(MARKET, 7n, ALICE, ctx)).toBe(true)
     expect(calls.every((c) => c.url === 'https://api.hanzo.ai/v1/chain/hanzo/rpc')).toBe(true)
   })
 

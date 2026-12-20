@@ -57,6 +57,22 @@ export const HMEM_MARKET_SELECTORS = {
   withdrawUnusedCredit: '0x0804da9c',
 } as const
 
+/** Unified `src/Market.sol` ABI function selectors (`hanzoai/contracts` `b0840e70`). */
+export const HANZO_MARKET_SELECTORS = {
+  /** claimable(address) -> uint256 */
+  claimable: '0x402914f5',
+  /** withdraw() */
+  withdraw: '0x3ccfd60b',
+  /** buyAsset(uint256) payable */
+  buyAsset: '0x110d35b8',
+  /** purchaseLicense(uint256) payable */
+  purchaseLicense: '0xc8a028a8',
+  /** depositCredit(uint256) payable */
+  depositCredit: '0x61f5151d',
+  /** hasAccess(uint256,address) -> bool */
+  hasAccess: '0xced14198',
+} as const
+
 /** Standard ERC-20, Hanzo AMM Router, and PoAI Staking ABI function selectors. */
 export const DEFI_SELECTORS = {
   // ERC-20
@@ -629,6 +645,53 @@ export function encodeHmemDepositMeteringCredit(bankId: string): string {
 
 export function encodeHmemWithdrawUnusedCredit(bankId: string, amountWei: bigint): string {
   return `${HMEM_MARKET_SELECTORS.withdrawUnusedCredit}${padBytes32(bankId)}${padUint256(amountWei)}`
+}
+
+// ── Unified Market.sol ABI Calldata Builders & Helpers ──────────────────────
+
+export function encodeMarketBuyAsset(assetId: bigint): string {
+  return `${HANZO_MARKET_SELECTORS.buyAsset}${padUint256(assetId)}`
+}
+
+export function encodeMarketPurchaseLicense(assetId: bigint): string {
+  return `${HANZO_MARKET_SELECTORS.purchaseLicense}${padUint256(assetId)}`
+}
+
+export function encodeMarketDepositCredit(assetId: bigint): string {
+  return `${HANZO_MARKET_SELECTORS.depositCredit}${padUint256(assetId)}`
+}
+
+export function encodeMarketHasAccess(assetId: bigint, user: string): string {
+  return `${HANZO_MARKET_SELECTORS.hasAccess}${padUint256(assetId)}${padAddress32(user)}`
+}
+
+export async function readMarketHasAccess(
+  marketAddress: string,
+  assetId: bigint,
+  userAddress: string,
+  ctx: DefiRequestContext = {},
+): Promise<boolean> {
+  const hex = await ethCall(marketAddress, encodeMarketHasAccess(assetId, userAddress), ctx)
+  return fromHexQuantity(hex) !== 0n
+}
+
+export function buildMarketDepositCreditTx(
+  marketAddress: string,
+  assetId: bigint,
+  valueWei: bigint,
+  from?: string,
+): UnsignedEvmTx {
+  if (valueWei <= 0n) {
+    throw new DefiApiError('Market credit deposit must be greater than zero.', 400, 'INVALID_AMOUNT')
+  }
+  return {
+    from: from && isValidAddress(from) ? normalizeAddress(from) : undefined,
+    to: normalizeAddress(marketAddress),
+    valueWei,
+    data: encodeMarketDepositCredit(assetId),
+    chainId: HANZO_CHAIN_ID,
+    txType: EIP2718_PQ_TX_TYPE,
+  }
 }
 
 // ── Constant-product AMM math (exact BigInt) ────────────────────────────────
