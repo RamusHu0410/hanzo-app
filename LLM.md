@@ -426,6 +426,17 @@ the same address on hanzo.ai.
 `parseScienceTab` and the sidebar read membership from them, never a literal list.
 Science.tsx loads the ledger once and hands each tab its slice.
 
+- **Reads fail loudly.** `refreshAll` wraps every list read in `load(source, ...)`;
+  a source that fails is named in `failedReads` and drawn in `science-read-error`
+  with Retry, never as an empty list. A tab whose `COMPLETE_READS` source failed
+  draws nothing; the Overview's ledger panels (`Scoreboard`, `BenchmarkPanel`,
+  `HypothesisBoard`, `LatestRuns`) and a run's evidence badge are hidden while
+  `Hypotheses`, `Claims`, `Artifacts` or `Activity` they read failed, since empty
+  would read as "no evidence". The queue (jobs, schedules, fleet) is applied whole
+  or not at all and `QueueWatch` says when it is stale. Live refresh is the
+  `/v1/workflow/events` SSE stream, debounced into one `refreshAll`; there is no
+  polling timer.
+
 - **Serving** draws the nightly serving benchmark (engine `scripts/bench_serve.py`):
   experiments of kind `benchmark` tagged `serve`, id
   `benchmark:<model>/<host>/<format>:serve-c<N>`, value = decode tok/s per stream,
