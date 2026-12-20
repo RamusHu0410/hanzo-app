@@ -1085,6 +1085,8 @@ export function Sidebar({
                 ? t('eSign')
                 : mode === 'captable'
                   ? t('CapTable')
+                  : mode === 'defi'
+                    ? t('Wallet & DeFi')
                   : mode === 'activity'
               ? t('Activity')
               : mode === 'briefing'
@@ -1312,8 +1314,9 @@ export function Sidebar({
         mode !== 'dataroom' &&
         mode !== 'esign' &&
         mode !== 'captable' &&
-        mode !== 'memory'))
-  const showRecents = !(mode === 'home' || mode === 'inbox' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'activity' || mode === 'briefing' || mode === 'schedule' || mode === 'hosted' || mode === 'beta' || mode === 'research' || mode === 'cyber' || mode === 'learn' || mode === 'tabs' || mode === 'flow' || anon || at)
+        mode !== 'memory' &&
+        mode !== 'defi'))
+  const showRecents = !(mode === 'home' || mode === 'inbox' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'defi' || mode === 'activity' || mode === 'briefing' || mode === 'schedule' || mode === 'hosted' || mode === 'beta' || mode === 'research' || mode === 'cyber' || mode === 'learn' || mode === 'tabs' || mode === 'flow' || anon || at)
 
   return (
     <TooltipProvider delay={120}>

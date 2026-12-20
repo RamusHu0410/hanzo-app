@@ -27,5 +27,6 @@ export type { MemoryStudioProps } from './memory/MemoryStudio'
 export const MemoryStudio = lazy(() =>
   import('./memory/MemoryStudio').then((m) => ({ default: m.MemoryStudio })),
 )
+export * from './defi/api'
 // Desktop UI loads through @hanzo/app/WindowControls and @hanzo/app/Editor; keep the root usable
 // by Node tools without loading @hanzo/ui and React Native.
