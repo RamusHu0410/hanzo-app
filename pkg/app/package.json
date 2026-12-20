@@ -42,6 +42,11 @@
       "import": "./dist/science/*.js",
       "default": "./dist/science/*.js"
     },
+    "./memory/*": {
+      "types": "./dist/memory/*.d.ts",
+      "import": "./dist/memory/*.js",
+      "default": "./dist/memory/*.js"
+    },
     "./design/*": {
       "types": "./dist/design/*.d.ts",
       "import": "./dist/design/*.js",

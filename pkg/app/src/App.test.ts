@@ -113,6 +113,7 @@ vi.mock('./lib/host', () => ({
   LEARN: '/learn',
   learn: (slug?: string) => (slug ? `/learn/${slug}` : '/learn'),
   MAIL: '/mail',
+  MEMORY: '/memory',
   DATAROOM: '/dataroom',
   ESIGN: '/esign',
   CAPTABLE: '/captable',
@@ -153,7 +154,9 @@ vi.mock('./lib/host', () => ({
                         ? { mode: 'esign', at: '' }
                         : p === '/captable' || p.startsWith('/captable/')
                           ? { mode: 'captable', at: p.startsWith('/captable/') ? p.slice('/captable/'.length) : '' }
-                          : p === '/apps/crm'
+                          : p === '/memory' || p.startsWith('/memory/')
+                            ? { mode: 'memory' }
+                            : p === '/apps/crm'
                       ? { mode: 'hosted', id: 'crm' }
                       : null,
 }))
@@ -178,6 +181,7 @@ vi.mock('./Mail', () => ({ default: stub('mail-pane'), Mail: stub('mail-pane') }
 vi.mock('./Dataroom', () => ({ default: stub('dataroom-pane'), Dataroom: stub('dataroom-pane') }))
 vi.mock('./Esign', () => ({ default: stub('esign-pane'), Esign: stub('esign-pane') }))
 vi.mock('./CapTable', () => ({ default: stub('captable-pane'), CapTable: stub('captable-pane') }))
+vi.mock('./memory/MemoryStudio', () => ({ default: stub('memory-studio'), MemoryStudio: stub('memory-studio') }))
 vi.mock('./pulse/ActivityPane', () => ({ default: stub('activity-pane'), ActivityPane: stub('activity-pane') }))
 vi.mock('./pulse/BriefingPane', () => ({ default: stub('briefing-pane'), BriefingPane: stub('briefing-pane') }))
 vi.mock('./pulse/SchedulePane', () => ({ default: stub('schedule-pane'), SchedulePane: stub('schedule-pane') }))

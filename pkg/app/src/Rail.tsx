@@ -18,6 +18,7 @@ import {
   Bot,
   Box,
   Boxes,
+  Brain,
   Briefcase,
   Building2,
   CalendarClock,
@@ -98,7 +99,7 @@ export { orgNavKey, readOrgNavDefaults, resolveNavSeed, saveOrgNavDefaults, useO
 import { HEAD, MARK, TOP_INSET, TOUCH_HEAD } from './ground'
 import { railKeys } from './keys'
 import { out } from './help'
-import { ACTIVITY, apex, app, BRIEFING, CYBER, design, flow, HOME, hosted, INBOX, LEARN, learn, SCHEDULE, SCIENCE, studio, talk, TERMINALS, WORKSPACE, type Place } from './lib/host'
+import { ACTIVITY, apex, app, BRIEFING, CYBER, design, flow, HOME, hosted, INBOX, LEARN, learn, MEMORY, SCHEDULE, SCIENCE, studio, talk, TERMINALS, WORKSPACE, type Place } from './lib/host'
 import { site } from './where'
 
 export { MARK }
@@ -133,6 +134,7 @@ const BETA_ICONS: Record<string, ComponentType<{ size?: number; 'aria-hidden'?: 
   notebook: NotebookPen,
   workspace: Briefcase,
   science: Atom,
+  memory: Brain,
   flow: Workflow,
   operative: Monitor,
   tasks: ListChecks,
@@ -361,7 +363,7 @@ export function useNavEntries({
   const here = mode === 'dev' ? raised(at) : null
   const to = (p: string) => () => go(app(p))
   const team = mode !== 'design' && mode !== 'studio'
-  const rawGranted = BETAS.filter((b) => b.href && b.embed === undefined && b.id !== 'flow' && b.id !== 'studio' && b.id !== 'science' && b.id !== 'cyber' && b.id !== 'approvals' && opened(b.id))
+  const rawGranted = BETAS.filter((b) => b.href && b.embed === undefined && b.id !== 'flow' && b.id !== 'studio' && b.id !== 'science' && b.id !== 'memory' && b.id !== 'cyber' && b.id !== 'approvals' && opened(b.id))
   const cyberEnabled = !anon && opened('cyber')
   const rawApps = HOSTED_APPS.filter((a) => opened(a.id))
   const reach = (address: string) => (address.startsWith('/') ? go(address) : out(address))
@@ -536,6 +538,15 @@ export function useNavEntries({
             on: mode === 'research',
             icon: betaIcon('science'),
             onPress: () => go(SCIENCE),
+          } satisfies NavEntry,
+          {
+            id: 'memory',
+            slot: 'rail-memory',
+            label: t('Memory'),
+            href: MEMORY,
+            on: mode === 'memory',
+            icon: <Brain size={17} aria-hidden />,
+            onPress: () => go(MEMORY),
           } satisfies NavEntry,
           ...(cyberEnabled
             ? [
