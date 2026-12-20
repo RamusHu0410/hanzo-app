@@ -270,16 +270,10 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     await at.draw(createElement(Science, { desktopHint: true, onNavigate }))
     await new Promise((r) => setTimeout(r, 150))
 
-    expect(document.querySelector('[data-slot="science-title"]')?.textContent).toBe('Hanzo Research Labs')
-    expect(document.querySelector('[data-slot="science-subtitle"]')?.textContent).toBe(
-      'Decentralized training, discovery, experimentation and autonomous evolution',
-    )
-    expect(document.querySelector('[data-slot="science-workspace-strip"]')?.textContent).toContain(
-      'Research workspace',
-    )
-    expect(document.querySelector('[data-slot="science-workspace-strip"]')?.textContent).toContain(
-      'One interface across Web, Desktop and Cloud',
-    )
+    expect(document.querySelector('[data-slot="science-title"]')?.textContent).toBe('Science')
+    expect(document.querySelector('[data-slot="science-workspace-strip"]')).toBeNull()
+    expect(document.querySelector('[data-slot="research-labs-banner"]')).toBeNull()
+    expect(document.querySelector('[data-slot="science-benchmark-deltas"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="hanzod-reconnect-banner"]')).not.toBeNull()
 
     const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) =>
@@ -668,7 +662,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     await at.draw(createElement(Science, { desktopHint: false }))
     await new Promise((r) => setTimeout(r, 150))
 
-    expect(document.querySelector('[data-slot="science-live-watch-toggle"]')?.textContent).toContain('Live Watch: 10s')
+    expect(document.querySelector('[data-slot="science-live-watch-toggle"]')?.textContent).toContain('Live SSE')
     expect(document.querySelector('[data-slot="science-programs-panel"]')?.textContent).toContain('Core Research Program')
     expect(document.querySelector('[data-slot="science-shootout-leaderboard"]')?.textContent).toContain('scientist-a/model-v1')
     expect(document.querySelector('[data-slot="science-expected-runs"]')?.textContent).toContain('expected-gate-run-01')

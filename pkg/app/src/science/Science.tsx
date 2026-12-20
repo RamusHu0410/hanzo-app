@@ -5,8 +5,6 @@ import { useI18n } from '@hanzo/i18n/react'
 import { XStack, YStack } from '@hanzo/gui'
 import { Button, Spinner, Text } from '@hanzo/ui'
 import {
-  Activity,
-  Cloud,
   Cpu,
   FlaskConical,
   Globe,
@@ -38,8 +36,10 @@ import {
   listSciencePrograms,
   listStudies,
   listWorkflowActivities,
+  describeWorkflowActivity,
   probeHanzodState,
   resolveLocalHanzodOrigin,
+  subscribeWorkflowEvents,
 } from './api'
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
@@ -97,7 +97,7 @@ const EMPTY_PROGRAMS: ScienceProgramsState = {
   programs: [],
 }
 
-const LIVE_WATCH_INTERVAL_MS = 10_000
+const SSE_REFRESH_DEBOUNCE_MS = 1_500
 
 const EMPTY_SUMMARY: ResearchSummaryData = {
   activeRuns: 0,
@@ -183,6 +183,7 @@ export function Science({
   const [expectedRuns, setExpectedRuns] = useState<ExpectedRunsSummary>(EMPTY_EXPECTED_RUNS)
   const [sciencePrograms, setSciencePrograms] = useState<ScienceProgramsState>(EMPTY_PROGRAMS)
   const [liveWatch, setLiveWatch] = useState(true)
+  const [sseState, setSseState] = useState<'connected' | 'reconnecting' | 'unsupported' | 'offline'>('reconnecting')
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([])
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>([])
   const [leases, setLeases] = useState<CloudLeaseInfo[]>([])
@@ -350,16 +351,40 @@ export function Science({
     }
   }, [refreshAll])
 
-  // Optional 10s Live Watch background refresh (silent so tables never flash)
+  // Real live SSE stream (/v1/workflow/events) — zero polling loops
   useEffect(() => {
-    if (!liveWatch) return
-    const timer = setInterval(() => {
-      // A tick never aborts a read still in flight, so a slow phone finishes its load.
-      if (activeRefresh.current) return
-      void refreshAll(true)
-    }, LIVE_WATCH_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [liveWatch, refreshAll])
+    if (!liveWatch || !bearer()) {
+      setSseState('offline')
+      return
+    }
+    const ctl = new AbortController()
+    let debounce: ReturnType<typeof setTimeout> | null = null
+    const scheduleRefresh = () => {
+      if (debounce) return
+      debounce = setTimeout(() => {
+        debounce = null
+        if (!ctl.signal.aborted && !activeRefresh.current) {
+          void refreshAll(true)
+        }
+      }, SSE_REFRESH_DEBOUNCE_MS)
+    }
+    void subscribeWorkflowEvents({
+      signal: ctl.signal,
+      onConnectionChange: (st) => setSseState(st),
+      onEvent: (ev) => {
+        if (ev.activityId) {
+          void describeWorkflowActivity(ev.activityId, ev.runId)
+            .then((snap) => upsertActivity(snap))
+            .catch(() => {})
+        }
+        scheduleRefresh()
+      },
+    })
+    return () => {
+      ctl.abort()
+      if (debounce) clearTimeout(debounce)
+    }
+  }, [liveWatch, refreshAll, upsertActivity])
 
   // Automatic Desktop `hanzod` reconnect loop when `hanzod` restarts (preserves session & active view state)
   useEffect(() => {
@@ -456,120 +481,82 @@ export function Science({
       $md={{ p: '$6' }}
       gap="$4"
     >
-      {/* Product Header & Active Transport Hierarchy */}
-      <YStack gap="$2.5">
-        <XStack items="flex-start" justify="space-between" flexWrap="wrap" gap="$3">
-          <XStack items="center" gap="$3" grow={1} shrink={1} flexBasis={320} minW={0}>
-            <CatalogAppIcon id="science" size={40} framed decorative />
-            <YStack gap={2} flex={1} minW={0}>
-              <Text render="h1" fontSize="$6" fontWeight="600" color="$ink" data-slot="science-title">
-                Hanzo Research Labs
-              </Text>
-              <Text fontSize="$2" color="$soft" data-slot="science-subtitle">
-                {t('Decentralized training, discovery, experimentation and autonomous evolution')}
-              </Text>
-            </YStack>
-          </XStack>
-
-          <XStack items="center" gap="$2" flexWrap="wrap" maxW="100%" minW={0}>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-coscientist"
-              onPress={() => setCoScientistOpen(true)}
-            >
-              <FlaskConical size={14} aria-hidden />
-              {t('Co-scientist')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-publish"
-              onPress={() => setPublishOpen(true)}
-            >
-              <Globe size={14} aria-hidden />
-              {t('Publish')}
-            </Button>
-            <Button
-              size="sm"
-              variant={liveWatch ? 'outline' : 'ghost'}
-              data-slot="science-live-watch-toggle"
-              onPress={() => setLiveWatch((v) => !v)}
-            >
-              <Radio size={14} aria-hidden />
-              {liveWatch ? t('Live Watch: 10s') : t('Live Watch: Off')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-refresh"
-              disabled={refreshing}
-              onPress={() => void refreshAll()}
-            >
-              <RefreshCw size={14} aria-hidden />
-              {t('Refresh')}
-            </Button>
-          </XStack>
+      {/* Single consistent dashboard header (matches Flow / Bots / Drive) */}
+      <XStack items="center" justify="space-between" flexWrap="wrap" gap="$3">
+        <XStack items="center" gap="$3" grow={1} shrink={1} flexBasis={260} minW={0}>
+          <CatalogAppIcon id="science" size={36} framed decorative />
+          <YStack gap={2} flex={1} minW={0}>
+            <Text render="h1" fontSize="$6" fontWeight="600" color="$ink" data-slot="science-title">
+              {t('Science')}
+            </Text>
+            <Text fontSize="$1" color="$quiet" fontFamily="$mono" data-slot="science-subtitle">
+              {`${summary.onlineMachines} nodes · ${summary.totalGpus} GPUs · ${summary.activeRuns} active · ${activeOrgName}/${projectName}`}
+            </Text>
+          </YStack>
         </XStack>
 
-        {/* Research Workspace & Transport Strip */}
-        <XStack
-          data-slot="science-workspace-strip"
-          items="center"
-          justify="space-between"
-          flexWrap="wrap"
-          gap="$2"
-          px="$3"
-          py="$2"
-          rounded="$3"
-          borderWidth={1}
-          borderColor="$edge"
-        >
-          <XStack items="center" gap="$2" flexWrap="wrap" maxW="100%" minW={0}>
-            <Text fontSize="$1" fontWeight="600" color="$ink">
-              {t('Research workspace')}
-            </Text>
-            <Text fontSize="$1" color="$quiet">
-              · {t('One interface across Web, Desktop and Cloud')}
+        <XStack items="center" gap="$2" flexWrap="wrap" maxW="100%" minW={0}>
+          <XStack
+            px="$2"
+            py={4}
+            rounded="$2"
+            bg={hanzod.mode === 'connected' ? '$raised' : '$hover'}
+            items="center"
+            gap="$1"
+            data-slot="hanzod-transport-pill"
+          >
+            <Cpu size={11} aria-hidden />
+            <Text fontSize="$1" fontFamily="$mono" color="$ink">
+              {hanzod.mode === 'connected'
+                ? `hanzod (${hanzod.worker?.worker_id || hanzod.sandbox || 'local'})`
+                : hanzod.mode === 'reconnecting'
+                  ? 'hanzod (reconnecting…)'
+                  : 'hanzod (fleet)'}
             </Text>
           </XStack>
-
-          <XStack items="center" gap="$2" flexWrap="wrap" maxW="100%" minW={0}>
-            <XStack px="$2" py={2} rounded="$2" bg="$hover" items="center" gap="$1" maxW="100%" minW={0}>
-              <Cloud size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink" minW={0} shrink={1} $platform-web={{ overflowWrap: 'anywhere' }}>
-                Cloud /v1/research ({activeOrgName}/{projectName})
-              </Text>
-            </XStack>
-            <XStack
-              px="$2"
-              py={2}
-              rounded="$2"
-              bg={hanzod.mode === 'connected' ? '$raised' : '$hover'}
-              items="center"
-              gap="$1"
-              maxW="100%"
-              minW={0}
-              data-slot="hanzod-transport-pill"
-            >
-              <Cpu size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink" minW={0} shrink={1} $platform-web={{ overflowWrap: 'anywhere' }}>
-                {hanzod.mode === 'connected'
-                  ? `hanzod (${hanzod.worker?.worker_id || hanzod.sandbox || 'local'})`
-                  : hanzod.mode === 'reconnecting'
-                    ? 'hanzod (reconnecting…)'
-                    : 'hanzod (linked fleet)'}
-              </Text>
-            </XStack>
-            <XStack px="$2" py={2} rounded="$2" bg="$hover" items="center" gap="$1" maxW="100%" minW={0}>
-              <Activity size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink" minW={0} shrink={1} $platform-web={{ overflowWrap: 'anywhere' }}>
-                hanzoai/tasks (gpu-jobs)
-              </Text>
-            </XStack>
-          </XStack>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-coscientist"
+            onPress={() => setCoScientistOpen(true)}
+          >
+            <FlaskConical size={14} aria-hidden />
+            {t('Co-scientist')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-publish"
+            onPress={() => setPublishOpen(true)}
+          >
+            <Globe size={14} aria-hidden />
+            {t('Publish')}
+          </Button>
+          <Button
+            size="sm"
+            variant={liveWatch ? 'outline' : 'ghost'}
+            data-slot="science-live-watch-toggle"
+            onPress={() => setLiveWatch((v) => !v)}
+          >
+            <Radio size={14} aria-hidden />
+            {liveWatch
+              ? sseState === 'reconnecting'
+                ? t('Live SSE · reconnecting')
+                : t('Live SSE')
+              : t('Live SSE: Off')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-refresh"
+            disabled={refreshing}
+            onPress={() => void refreshAll()}
+          >
+            <RefreshCw size={14} aria-hidden />
+            {t('Refresh')}
+          </Button>
         </XStack>
-      </YStack>
+      </XStack>
 
       {/* Tab order is SCIENCE_TABS */}
       <XStack

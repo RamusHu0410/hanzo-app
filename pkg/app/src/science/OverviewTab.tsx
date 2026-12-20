@@ -7,18 +7,14 @@ import {
   Activity,
   ArrowRight,
   Award,
-  BookOpen,
-  CalendarClock,
   Cpu,
   FlaskConical,
   Gauge,
   Lightbulb,
-  Server,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react'
+import { BenchmarkDeltaPanel } from './BenchmarkDeltaPanel'
 import { ResearchVelocity } from './ResearchVelocity'
-import { CatalogAppIcon } from '../CatalogAppIcon'
 import { LiveWatchPanels } from './LiveWatchPanels'
 import { ResearchBriefingPanels } from './ResearchBriefingPanels'
 import {
@@ -136,41 +132,6 @@ export function OverviewTab({
 
   return (
     <YStack data-slot="science-overview" gap="$5">
-      {/* Hanzo Research Labs — Decentralized Training Header */}
-      <XStack
-        data-slot="research-labs-banner"
-        items="center"
-        justify="space-between"
-        flexWrap="wrap"
-        gap="$3"
-        p="$3.5"
-        rounded="$4"
-        borderWidth={1}
-        borderColor="$edge"
-        bg="$panel"
-      >
-        <XStack items="center" gap="$3" flex={1} minW={220}>
-          <CatalogAppIcon id="science" size={36} framed decorative />
-          <YStack gap="$0.5" flex={1} minW={0}>
-            <Text fontSize="$3" fontWeight="600" color="$ink">
-              {t('Hanzo Research Labs · Decentralized Training')}
-            </Text>
-            <Text fontSize="$1" color="$soft">
-              {t('{online} online nodes · {gpus} GPUs · {active} active decentralized training & evaluation runs', {
-                online: machinesUnavailable ? '—' : summary.onlineMachines,
-                gpus: machinesUnavailable ? '—' : summary.totalGpus,
-                active: activityUnavailable ? '—' : summary.activeRuns,
-              })}
-            </Text>
-          </YStack>
-        </XStack>
-        <Button size="sm" variant="outline" onPress={() => onNavigateTab('machines')}>
-          <Server size={14} aria-hidden />
-          {t('Training Nodes')}
-        </Button>
-      </XStack>
-
-      <ResearchVelocity experiments={experiments} />
 
       {/* Live Metrics Band */}
       <XStack gap="$3" flexWrap="wrap">
@@ -238,6 +199,9 @@ export function OverviewTab({
         )}
       </XStack>
 
+      {/* Live Benchmark Results, Baseline -> Latest Gains & Regressions */}
+      <BenchmarkDeltaPanel runs={runs} onNavigateTab={onNavigateTab} />
+
       {/* Live Watch: Programs, Agent Shootout Leaderboard, Expected Runs Gate & Live Runs Explorer */}
       <LiveWatchPanels
         runs={runs}
@@ -246,6 +210,9 @@ export function OverviewTab({
         sciencePrograms={sciencePrograms}
       />
 
+      {/* Research Velocity Charts */}
+      <ResearchVelocity experiments={experiments} />
+
       {/* Executive Research Briefing: 2x2 KPIs, Before/After Bars, Ledger Table & Release Gates */}
       {!machinesUnavailable ? <ResearchBriefingPanels
         summary={summary}
@@ -253,41 +220,6 @@ export function OverviewTab({
         onNavigateTab={onNavigateTab}
         onInspectExperiment={onInspectExperiment}
       /> : null}
-
-      {/* Quick-Jump Actions */}
-      <XStack
-        data-slot="science-quick-actions"
-        p="$3"
-        rounded="$4"
-        borderWidth={1}
-        borderColor="$edge"
-        items="center"
-        justify="space-between"
-        flexWrap="wrap"
-        gap="$2.5"
-      >
-        <Text fontSize="$2" fontWeight="500" color="$soft">
-          {t('Jump into workspace surfaces')}
-        </Text>
-        <XStack gap="$2" flexWrap="wrap">
-          <Button size="sm" variant="outline" data-slot="jump-studies" onPress={() => onNavigateTab('studies')}>
-            <BookOpen size={14} aria-hidden />
-            {t('Browse Studies & Compare')}
-          </Button>
-          <Button size="sm" data-slot="jump-autonomy" onPress={() => onNavigateTab('autonomy')}>
-            <Sparkles size={14} aria-hidden />
-            {t('Pre-register & Launch')}
-          </Button>
-          <Button size="sm" variant="outline" data-slot="jump-machines" onPress={() => onNavigateTab('machines')}>
-            <Server size={14} aria-hidden />
-            {t('Dispatch on Machines')}
-          </Button>
-          <Button size="sm" variant="outline" data-slot="jump-schedules" onPress={() => onNavigateTab('schedules')}>
-            <CalendarClock size={14} aria-hidden />
-            {t('Autonomous Schedules')}
-          </Button>
-        </XStack>
-      </XStack>
 
       {/* Discoveries & Promising Leads vs Preserved Refutations */}
       <XStack gap="$4" flexWrap="wrap" items="stretch">
