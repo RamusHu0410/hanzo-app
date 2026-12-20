@@ -92,6 +92,11 @@
       "import": "./dist/captable/*.js",
       "default": "./dist/captable/*.js"
     },
+    "./defi/*": {
+      "types": "./dist/defi/*.d.ts",
+      "import": "./dist/defi/*.js",
+      "default": "./dist/defi/*.js"
+    },
     "./assets/*": "./assets/*"
   },
   "files": [

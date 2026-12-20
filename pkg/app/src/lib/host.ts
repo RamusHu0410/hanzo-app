@@ -119,6 +119,17 @@ export const DATAROOM = '/dataroom'
 export const ESIGN = '/esign'
 export const SIGN = '/sign'
 export const CAPTABLE = '/captable'
+export const WALLET = '/wallet'
+export const DEFI = '/defi'
+
+export const DEFI_SUBROUTES = ['portfolio', 'swap', 'pools', 'hmem'] as const
+export type DefiSubroute = (typeof DEFI_SUBROUTES)[number]
+
+/** Native Post-Quantum Wallet & DeFi at `/wallet` or `/defi/<tab>`. */
+export const defi = (tab?: DefiSubroute | string): string => {
+  const clean = (tab ?? '').replace(/^\/+|\/+$/g, '').toLowerCase()
+  return !clean || clean === 'portfolio' ? WALLET : `${DEFI}/${clean}`
+}
 
 /** Hanzo Mail at `/mail` or `/mail/<at>`. */
 export const mail = (at?: string): string => {
@@ -269,6 +280,7 @@ export type Place =
   | { mode: 'dataroom'; at: string }
   | { mode: 'esign'; at: string }
   | { mode: 'captable'; at: string }
+  | { mode: 'defi'; tab?: DefiSubroute }
   | { mode: 'beta'; app?: string }
   | { mode: 'hosted'; id: string }
 
@@ -360,6 +372,18 @@ export function place(pathname: string): Place | null {
   if (p === CAPTABLE || p.startsWith(`${CAPTABLE}/`)) {
     return { mode: 'captable', at: p.startsWith(`${CAPTABLE}/`) ? p.slice(CAPTABLE.length + 1) : '' }
   }
+  if (p === WALLET || p.startsWith(`${WALLET}/`) || p === DEFI || p.startsWith(`${DEFI}/`)) {
+    const rest = p.startsWith(`${DEFI}/`)
+      ? p.slice(DEFI.length + 1)
+      : p.startsWith(`${WALLET}/`)
+        ? p.slice(WALLET.length + 1)
+        : ''
+    const sub = rest.split('/')[0]?.toLowerCase() ?? ''
+    if ((DEFI_SUBROUTES as readonly string[]).includes(sub)) {
+      return sub === 'portfolio' ? { mode: 'defi' } : { mode: 'defi', tab: sub as DefiSubroute }
+    }
+    return { mode: 'defi' }
+  }
   if (p === BETA) return { mode: 'beta' }
   if (p === LIBRARY || p.startsWith(`${LIBRARY}/`)) {
     const rest = p.slice(LIBRARY.length)
@@ -412,6 +436,7 @@ export function page(pathname: string): string {
   if (at.mode === 'dataroom') return DATAROOM
   if (at.mode === 'esign') return ESIGN
   if (at.mode === 'captable') return CAPTABLE
+  if (at.mode === 'defi') return at.tab ? `${DEFI}/${at.tab}` : WALLET
   if (at.mode === 'design') return DESIGN
   if (at.mode === 'studio') return STUDIO
   if (at.mode === 'flow') return FLOW
@@ -529,7 +554,9 @@ export function resume(): string {
                               ? TERMINALS
                               : kept === 'research' || kept === 'science'
                                 ? SCIENCE
-                                : HOME
+                                : kept === 'defi' || kept === 'wallet'
+                                  ? WALLET
+                                  : HOME
   } catch {
     return HOME
   }

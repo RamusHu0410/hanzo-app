@@ -20,5 +20,6 @@ export * from './dataroom/api'
 export * from './dataroom/tree'
 export * from './esign/api'
 export * from './captable/api'
+export * from './defi/api'
 // Desktop UI loads through @hanzo/app/WindowControls and @hanzo/app/Editor; keep the root usable
 // by Node tools without loading @hanzo/ui and React Native.

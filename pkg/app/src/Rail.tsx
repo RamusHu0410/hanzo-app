@@ -69,6 +69,7 @@ import {
   Users,
   Vault,
   Volume2,
+  Wallet,
   Workflow,
   Zap,
 } from 'lucide-react'
@@ -98,7 +99,7 @@ export { orgNavKey, readOrgNavDefaults, resolveNavSeed, saveOrgNavDefaults, useO
 import { HEAD, MARK, TOP_INSET, TOUCH_HEAD } from './ground'
 import { railKeys } from './keys'
 import { out } from './help'
-import { ACTIVITY, apex, app, BRIEFING, CYBER, design, flow, HOME, hosted, INBOX, LEARN, learn, SCHEDULE, SCIENCE, studio, talk, TERMINALS, WORKSPACE, type Place } from './lib/host'
+import { ACTIVITY, apex, app, BRIEFING, CYBER, design, flow, HOME, hosted, INBOX, LEARN, learn, SCHEDULE, SCIENCE, studio, talk, TERMINALS, WALLET, WORKSPACE, type Place } from './lib/host'
 import { site } from './where'
 
 export { MARK }
@@ -536,6 +537,15 @@ export function useNavEntries({
             on: mode === 'research',
             icon: betaIcon('science'),
             onPress: () => go(SCIENCE),
+          } satisfies NavEntry,
+          {
+            id: 'defi',
+            slot: 'rail-defi',
+            label: t('Wallet & DeFi'),
+            href: WALLET,
+            on: mode === 'defi',
+            icon: <Wallet size={17} aria-hidden />,
+            onPress: () => go(WALLET),
           } satisfies NavEntry,
           ...(cyberEnabled
             ? [
