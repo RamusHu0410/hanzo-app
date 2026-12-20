@@ -28,7 +28,7 @@ const prob = (v: number) => v < 0.0001 ? '<0.0001' : v.toFixed(4)
 function Estimate({ ci }: { ci: WilsonInterval }) {
   const p = ci.k / ci.n
   return (
-    <svg width="100%" height={22} role="img" aria-label={pct(p) + ' · 95% Wilson CI ' + interval(ci)}>
+    <svg style={{ color: 'var(--ink, currentColor)' }} width="100%" height={22} role="img" aria-label={pct(p) + ' · 95% Wilson CI ' + interval(ci)}>
       <line x1="0" x2="100%" y1={11} y2={11} stroke="currentColor" strokeOpacity={0.12} />
       {[25, 50, 75].map((v) => (
         <line key={v} x1={v + '%'} x2={v + '%'} y1={7} y2={15} stroke="currentColor" strokeOpacity={0.22} />
@@ -39,11 +39,12 @@ function Estimate({ ci }: { ci: WilsonInterval }) {
   )
 }
 
-function Evidence({ row }: { row: CurveCheckpointRow }) {
+function Evidence({ row, selected }: { row: CurveCheckpointRow; selected: CurveSuiteId | null }) {
   const { t } = useI18n()
   return (
     <YStack gap="$2" px="$3" pb="$3" data-slot={'curve-evidence-' + row.id}>
       {RESEARCH_CURVE_SUITES.map((suite) => {
+        if (selected && selected !== suite.id) return null
         const r = row.suites[suite.id], ci = r.wilson95
         if (!ci) return null
         const timing = [
@@ -127,7 +128,7 @@ export function ResearchCurvePanel({
     setStream('connecting')
     const closed = () => { if (!signal.aborted) setStream('offline') }
     void subscribeWorkflowEvents(base, bearer(), (event) => {
-      if (!signal.aborted && /complete|finish|record|verified|retract|review/i.test(event.kind)) void refresh()
+      if (!signal.aborted && /complete|finish|record|verified|retract|review|done/i.test(event.kind)) void refresh()
     }, signal, { org: org(), onOpen: () => { if (!signal.aborted) setStream('live') } }).then(closed, closed)
     return () => controller.abort()
   }, [base, live, refresh])
@@ -157,7 +158,7 @@ export function ResearchCurvePanel({
           <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
             <YStack gap="$1" minW={0}>
               <Text fontSize="$5" fontWeight="600" color="$ink">{t('Checkpoint comparison')}</Text>
-              <Text fontSize="$2" color="$soft">{t('Cloud Eval')} · {t('{n} verified runs', { n: curve.verifiedRunCount })}</Text>
+              <Text fontSize="$2" color="$soft">{t('Cloud Eval')} · {curve.verifiedRunCount === 1 ? t('1 verified run') : t('{n} verified runs', { n: curve.verifiedRunCount })}</Text>
             </YStack>
             <XStack items="center" gap="$2" flexWrap="wrap">
               <Button size="sm" variant="ghost" data-slot="research-sse-toggle"
@@ -177,7 +178,7 @@ export function ResearchCurvePanel({
               {studies.map((id) => (
                 <Button key={id} variant={id === selection ? 'outline' : 'ghost'} size="sm" aria-pressed={id === selection}
                   onClick={() => { setStudy(id); setExpanded(null) }}>
-                  <Text color="$ink" numberOfLines={1} fontFamily="$mono" fontSize="$2">{id}</Text>
+                  <Text color="$ink" numberOfLines={1} fontFamily="$mono" fontSize="$2">{id.length > 28 ? id.slice(0, 17) + '…' + id.slice(-8) : id}</Text>
                 </Button>
               ))}
             </XStack>
@@ -185,7 +186,7 @@ export function ResearchCurvePanel({
           <XStack items="center" flexWrap="wrap" gap="$1" role="group" aria-label={t('Benchmark')}>
             {[{ id: null, label: t('All suites') }, ...RESEARCH_CURVE_SUITES].map((s) => (
               <Button key={s.id ?? 'all'} size="sm" variant={s.id === suite ? undefined : 'ghost'}
-                data-slot={'curve-tab-' + (s.id ?? 'all')} aria-pressed={s.id === suite} onClick={() => setSuite(s.id)}>
+                data-slot={'curve-tab-' + (s.id ?? 'all')} aria-pressed={s.id === suite} onClick={() => { setSuite(s.id); setExpanded(null) }}>
                 {s.label}
               </Button>
             ))}
@@ -200,10 +201,13 @@ export function ResearchCurvePanel({
               <Text key={label} fontSize="$1" color="$soft" fontFamily="$mono">{label}</Text>
             ))}
           </XStack>
-          <Text color="$soft" fontSize="$2" width={76} textAlign="right">{t('Accuracy')}</Text>
+          <YStack width={76} items="flex-end">
+            <Text color="$soft" fontSize="$2">{t('Accuracy')}</Text>
+          </YStack>
         </XStack>
         {curve.checkpoints.map((row) => {
           const ci = visible(row), open = expanded === row.id
+          const available = !!ci || (!suite && row.measuredSuites > 0)
           const count = row.measuredSuites + '/' + row.totalSuites
           return (
             <YStack key={row.id} data-slot={'curve-row-' + row.id} borderBottomWidth={1} borderColor="$edge" minW={0}>
@@ -213,11 +217,11 @@ export function ResearchCurvePanel({
                   {ci ? <Text fontSize="$1" fontFamily="$mono" color="$soft">{ci.k}/{ci.n}</Text>
                     : !suite && row.measuredSuites > 0 && <Text fontSize="$1" color="$soft">{t('{n} suites', { n: count })}</Text>}
                 </YStack>
-                <YStack flex={1} minW={0} px="$1.5" color="$ink">
+                <YStack flex={1} minW={0} px="$1.5">
                   {ci && <Estimate ci={ci} />}
                 </YStack>
                 <YStack width={76} items="flex-end">
-                  {row.measuredSuites > 0 ? (
+                  {available ? (
                     <Button size="sm" variant="ghost" data-slot={'curve-toggle-' + row.id}
                       aria-expanded={open} aria-label={t('Evidence for {name}', { name: row.label })}
                       onClick={() => setExpanded(open ? null : row.id)}>
@@ -227,7 +231,7 @@ export function ResearchCurvePanel({
                   ) : <Text fontSize="$3" color="$quiet" aria-label={t('Pending')}>—</Text>}
                 </YStack>
               </XStack>
-              {open && row.measuredSuites > 0 && <Evidence row={row} />}
+              {open && available && <Evidence row={row} selected={suite} />}
             </YStack>
           )
         })}
@@ -242,7 +246,9 @@ export function ResearchCurvePanel({
             <Text fontFamily="$mono" fontSize="$2" color="$ink">Δ {(100 * comparison.deltaAccuracy).toFixed(2)} pp · McNemar p {prob(comparison.mcnemarP)}</Text>
           )}
           {curve.excludedCount > 0 && (
-            <Text fontSize="$2" color="$soft">{t('Excluded {n} runs with missing, conflicting or ineligible evidence.', { n: curve.excludedCount })}</Text>
+            <Text fontSize="$2" color="$soft">{curve.excludedCount === 1
+              ? t('One run lacked eligible evidence.')
+              : t('Excluded {n} runs with missing, conflicting or ineligible evidence.', { n: curve.excludedCount })}</Text>
           )}
         </YStack>
       </YStack>
