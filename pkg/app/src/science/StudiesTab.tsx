@@ -68,7 +68,8 @@ export function StudiesTab({
   studies: readonly StudyRecord[]
   benchmarks: readonly BenchmarkRecord[]
   runs: readonly RunRecord[]
-  runArtifacts: ReadonlyMap<string, readonly ArtifactRecord[]>
+  /** Null when the artifact read failed: a run's evidence is then unknown, not missing. */
+  runArtifacts: ReadonlyMap<string, readonly ArtifactRecord[]> | null
   allExperiments: readonly ExperimentRecord[]
   unavailable?: Partial<Record<SubSection, boolean>>
   initialSelectedExperiment?: ExperimentRecord | null
@@ -704,7 +705,7 @@ export function StudiesTab({
                             {run.completion || 'unknown'}
                           </Text>
                         </XStack>
-                        <EvidenceBadge evidence={evidenceOf(run, runArtifacts.get(run.id))} />
+                        {runArtifacts ? <EvidenceBadge evidence={evidenceOf(run, runArtifacts.get(run.id))} /> : null}
                         {run.source_plane === 'hanzod' ? (
                           <XStack px="$2" py={2} rounded="$2" bg="$raised">
                             <Text fontSize="$1" color="$ink" fontFamily="$mono">
