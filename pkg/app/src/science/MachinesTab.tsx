@@ -71,6 +71,9 @@ export function MachinesTab({
   const [selectedTargets, setSelectedTargets] = useState<string[]>(['any'])
   const [customTargetInput, setCustomTargetInput] = useState('any')
   const [activityType, setActivityType] = useState<'research.bench' | 'research.tick' | 'hanzod.run'>('research.bench')
+  const deviceJob = activityType === 'hanzod.run'
+  const [memory, setMemory] = useState('4')
+  const [disk, setDisk] = useState('0')
   const [benchmark, setBenchmark] = useState('kernel-bench')
   const [command, setCommand] = useState('hanzo-research bench --json')
   const [whenIdleOnly, setWhenIdleOnly] = useState(true)
@@ -83,6 +86,11 @@ export function MachinesTab({
   const [notice, setNotice] = useState<string | null>(null)
 
   const toggleMachineTarget = (id: string) => {
+    if (deviceJob) {
+      setSelectedTargets([id])
+      setCustomTargetInput(id)
+      return
+    }
     if (id === 'any') {
       setSelectedTargets(['any'])
       setCustomTargetInput('any')
@@ -130,8 +138,19 @@ export function MachinesTab({
     setError(null)
     setNotice(null)
     try {
+      const targets = customTargetInput.trim()
+      if (deviceJob) {
+        const matches = machines.filter(m => m.id === targets && m.online && m.capabilities.includes('hanzod.run'))
+        const node = matches[0]
+        if (!node || !node.hostname || matches.length !== 1 || node.hostname !== node.id ||
+            machines.some(m => m !== node && m.online && m.hostname === node.hostname)) {
+          throw new Error(t('Select one online hanzod.run worker with a unique hostname matching its ID.'))
+        }
+        if (!disk.trim()) throw new Error(t('Enter the disk space required in GiB.'))
+      }
       const dispatched = await dispatchResearchActivities({
-        targets: customTargetInput.trim() || selectedTargets,
+        targets: targets || selectedTargets,
+        deviceResources: deviceJob ? { memoryGiB: Number(memory), diskGiB: Number(disk) } : undefined,
         activityType,
         benchmark: benchmark.trim(),
         command: command.trim(),
@@ -311,7 +330,7 @@ export function MachinesTab({
                   key={m.id}
                   data-slot={`machine-card-${m.id}`}
                   flex={1}
-                  minW={290}
+                  minW={0} flexBasis={290} maxW="100%"
                   p="$4"
                   rounded="$4"
                   borderWidth={1}
@@ -460,7 +479,7 @@ export function MachinesTab({
               </Text>
             </YStack>
           </XStack>
-          <XStack gap="$1.5">
+          <XStack gap="$1.5" flexWrap="wrap">
             {(['research.bench', 'research.tick', 'hanzod.run'] as const).map((tp) => (
               <Button
                 key={tp}
@@ -523,7 +542,10 @@ export function MachinesTab({
               data-slot="dispatch-targets-input"
               placeholder={t('Targets (evo, dgx, evo,dgx, or any)')}
               value={customTargetInput}
-              onChangeText={setCustomTargetInput}
+              onChangeText={(value: string) => {
+                setCustomTargetInput(value)
+                setSelectedTargets(value.split(',').map(x => x.trim()).filter(Boolean))
+              }}
             />
           </YStack>
           <YStack width={200}>
@@ -550,6 +572,28 @@ export function MachinesTab({
           </YStack>
         </XStack>
 
+        {deviceJob ? (
+          <YStack gap="$2">
+            <Text fontSize="$2" color="$soft">
+              {t('This queues a P3 command in the selected host’s workspace. The operator must enable workspace execution. Never include credentials in commands.')}
+            </Text>
+            <XStack gap="$2" flexWrap="wrap">
+              <YStack gap="$1" width={130}>
+                <Text fontSize="$2" color="$ink">{t('Memory (GiB)')}</Text>
+                <Input aria-label="Memory (GiB)" value={memory} onChangeText={setMemory} />
+              </YStack>
+              <YStack gap="$1" width={130}>
+                <Text fontSize="$2" color="$ink">{t('Free disk (GiB)')}</Text>
+                <Input aria-label="Free disk (GiB)" value={disk} onChangeText={setDisk} />
+              </YStack>
+            </XStack>
+          </YStack>
+        ) : null}
+        {deviceJob ? (
+          <Text fontSize="$1" color="$quiet">
+            {t('For a result in Science, print a line beginning with HANZO_RESULT: followed by a JSON object up to 4 KiB.')}
+          </Text>
+        ) : null}
         <Input
           data-slot="dispatch-command-input"
           placeholder={t('Command (e.g. python3 bench_decode.py --json or hanzo-research run)')}
@@ -567,7 +611,7 @@ export function MachinesTab({
             <Text fontSize="$2" color="$ink">
               {whenIdleOnly
                 ? t('when_idle_only = true (defer & retry when machine is busy)')
-                : t('allow_when_busy = true (execute immediately alongside active work)')}
+                : t('Allow concurrent work if the worker permits it')}
             </Text>
           </XStack>
           <Button
@@ -577,7 +621,7 @@ export function MachinesTab({
             onPress={() => void handleDispatch()}
           >
             <Play size={14} aria-hidden />
-            {t('Dispatch to Selected Machine(s)')}
+            {deviceJob ? t('Queue device job') : t('Dispatch to Selected Machine(s)')}
           </Button>
         </XStack>
       </YStack>
@@ -601,7 +645,7 @@ export function MachinesTab({
           </Text>
         ) : (
           <XStack gap="$4" flexWrap="wrap" items="flex-start">
-            <YStack flex={1} minW={280} gap="$2">
+            <YStack flex={1} minW={0} flexBasis={280} maxW="100%" gap="$2">
               {activities.slice(0, 12).map((act) => {
                 const st = shortStatus(act.status)
                 const active = st === 'SCHEDULED' || st === 'STARTED'
@@ -662,7 +706,7 @@ export function MachinesTab({
               <YStack
                 data-slot="job-output-panel"
                 flex={1}
-                minW={300}
+                minW={0} flexBasis={300} maxW="100%"
                 p="$3.5"
                 rounded="$3"
                 borderWidth={1}

@@ -61,6 +61,7 @@ export function StudiesTab({
   runs,
   runArtifacts,
   allExperiments,
+  unavailable = {},
   initialSelectedExperiment,
   onClearInitialExperiment,
 }: {
@@ -69,6 +70,7 @@ export function StudiesTab({
   runs: readonly RunRecord[]
   runArtifacts: ReadonlyMap<string, readonly ArtifactRecord[]>
   allExperiments: readonly ExperimentRecord[]
+  unavailable?: Partial<Record<SubSection, boolean>>
   initialSelectedExperiment?: ExperimentRecord | null
   onClearInitialExperiment?: () => void
 }) {
@@ -340,25 +342,25 @@ export function StudiesTab({
         <XStack gap="$1.5" flexWrap="wrap">
           {pillButton(
             section === 'experiments',
-            `${t('Experiments')} (${filteredExperiments.length}/${allExperiments.length})`,
+            unavailable.experiments ? t('Experiments') : `${t('Experiments')} (${filteredExperiments.length}/${allExperiments.length})`,
             () => setSection('experiments'),
             'studies-sub-experiments',
           )}
           {pillButton(
             section === 'runs',
-            `${t('Runs')} (${runs.length})`,
+            unavailable.runs ? t('Runs') : `${t('Runs')} (${runs.length})`,
             () => setSection('runs'),
             'studies-sub-runs',
           )}
           {pillButton(
             section === 'studies',
-            `${t('Studies')} (${studies.length})`,
+            unavailable.studies ? t('Studies') : `${t('Studies')} (${studies.length})`,
             () => setSection('studies'),
             'studies-sub-studies',
           )}
           {pillButton(
             section === 'benchmarks',
-            `${t('Benchmarks')} (${benchmarks.length})`,
+            unavailable.benchmarks ? t('Benchmarks') : `${t('Benchmarks')} (${benchmarks.length})`,
             () => setSection('benchmarks'),
             'studies-sub-benchmarks',
           )}
@@ -366,7 +368,7 @@ export function StudiesTab({
       </XStack>
 
       {/* Interactive Run Comparison Bar (`GET /v1/research/compare?a=<id>&b=<id>`) */}
-      <YStack
+      {!unavailable.runs ? <YStack
         data-slot="studies-compare-panel"
         p="$4"
         rounded="$4"
@@ -385,7 +387,7 @@ export function StudiesTab({
         </XStack>
 
         <XStack gap="$2" flexWrap="wrap" items="center">
-          <YStack flex={1} minW={180}>
+          <YStack flex={1} minW={0} flexBasis="100%" $md={{ flexBasis: 180 }}>
             <Input
               data-slot="compare-input-a"
               placeholder={t('Baseline run ID (a)')}
@@ -393,7 +395,7 @@ export function StudiesTab({
               onChangeText={setRunA}
             />
           </YStack>
-          <YStack flex={1} minW={180}>
+          <YStack flex={1} minW={0} flexBasis="100%" $md={{ flexBasis: 180 }}>
             <Input
               data-slot="compare-input-b"
               placeholder={t('Candidate run ID (b)')}
@@ -509,12 +511,15 @@ export function StudiesTab({
             ) : null}
           </YStack>
         ) : null}
-      </YStack>
+      </YStack> : null}
 
       <XStack gap="$4" items="flex-start" flexWrap="wrap">
         {/* Main Browser Column */}
-        <YStack flex={2} minW={320} gap="$3">
-          {section === 'experiments' ? (
+        <YStack flex={2} minW={0} flexBasis="100%" $md={{ flexBasis: 320 }} gap="$3">
+          {unavailable[section] ? (
+            <Text data-slot="studies-source-unavailable" fontSize="$2" color="$quiet">{t('This section is unavailable. Retry above to refresh it.')}</Text>
+          ) : null}
+          {section === 'experiments' && !unavailable.experiments ? (
             <YStack gap="$3">
               {/* Rich Filter Controls */}
               <YStack p="$3.5" rounded="$4" borderWidth={1} borderColor="$edge" gap="$2.5">
@@ -670,7 +675,7 @@ export function StudiesTab({
             </YStack>
           ) : null}
 
-          {section === 'runs' ? (
+          {section === 'runs' && !unavailable.runs ? (
             <YStack gap="$2">
               {shownRuns.length === 0 ? (
                 <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" items="center">
@@ -690,8 +695,8 @@ export function StudiesTab({
                     gap="$2"
                   >
                     <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-                      <XStack items="center" gap="$2">
-                        <Text fontSize="$2" fontWeight="600" color="$ink">
+                      <XStack items="center" gap="$2" flexWrap="wrap" minW={0} maxW="100%">
+                        <Text fontSize="$2" fontWeight="600" color="$ink" minW={0} maxW="100%" $platform-web={{ overflowWrap: 'anywhere' }}>
                           {run.id}
                         </Text>
                         <XStack px="$2" py={2} rounded="$2" bg="$hover">
@@ -708,7 +713,7 @@ export function StudiesTab({
                           </XStack>
                         ) : null}
                       </XStack>
-                      <XStack gap="$1.5">
+                      <XStack gap="$1.5" flexWrap="wrap" maxW="100%">
                         <Button size="sm" variant="ghost" onPress={() => setRunA(run.id)}>
                           {runA === run.id ? t('Baseline (A) ✓') : t('Set Baseline (A)')}
                         </Button>
@@ -741,7 +746,7 @@ export function StudiesTab({
             </YStack>
           ) : null}
 
-          {section === 'studies' ? (
+          {section === 'studies' && !unavailable.studies ? (
             <YStack gap="$2">
               {studies.length === 0 ? (
                 <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" items="center">
@@ -793,7 +798,7 @@ export function StudiesTab({
             </YStack>
           ) : null}
 
-          {section === 'benchmarks' ? (
+          {section === 'benchmarks' && !unavailable.benchmarks ? (
             <YStack gap="$2">
               {benchmarks.length === 0 ? (
                 <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" items="center">
@@ -834,7 +839,9 @@ export function StudiesTab({
           <YStack
             data-slot="reproducibility-drawer"
             flex={1}
-            minW={340}
+            minW={0}
+            flexBasis="100%"
+            $md={{ flexBasis: 340 }}
             p="$4"
             rounded="$4"
             borderWidth={1}

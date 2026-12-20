@@ -5,8 +5,6 @@ import { useI18n } from '@hanzo/i18n/react'
 import { XStack, YStack } from '@hanzo/gui'
 import { Button, Spinner, Text } from '@hanzo/ui'
 import {
-  Activity,
-  Cloud,
   Cpu,
   FlaskConical,
   Globe,
@@ -42,8 +40,10 @@ import {
   listSciencePrograms,
   listStudies,
   listWorkflowActivities,
+  describeWorkflowActivity,
   probeHanzodState,
   resolveLocalHanzodOrigin,
+  subscribeWorkflowEvents,
 } from './api'
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
@@ -86,6 +86,20 @@ import {
   type WorkflowActivity,
 } from './types'
 
+type ScienceRead =
+  | 'Studies' | 'Benchmarks' | 'Experiments' | 'Runs' | 'Activity' | 'Schedules' | 'Fleet' | 'Leases' | 'Machines' | 'Opportunities'
+  | 'Hypotheses' | 'Claims' | 'Artifacts'
+
+const COMPLETE_READS: Record<ScienceTab, readonly ScienceRead[]> = {
+  overview: ['Studies', 'Benchmarks', 'Experiments', 'Runs'],
+  studies: [],
+  serving: ['Experiments'],
+  autonomy: ['Experiments', 'Activity', 'Machines', 'Opportunities'],
+  machines: ['Activity', 'Leases', 'Machines'],
+  schedules: ['Schedules', 'Machines'],
+  evolution: ['Studies', 'Benchmarks', 'Experiments', 'Runs'],
+}
+
 const EMPTY_EXPECTED_RUNS: ExpectedRunsSummary = {
   total: 0,
   complete: 0,
@@ -99,7 +113,7 @@ const EMPTY_PROGRAMS: ScienceProgramsState = {
   programs: [],
 }
 
-const LIVE_WATCH_INTERVAL_MS = 10_000
+const SSE_REFRESH_DEBOUNCE_MS = 1_500
 
 const EMPTY_SUMMARY: ResearchSummaryData = {
   activeRuns: 0,
@@ -164,8 +178,10 @@ export function Science({
   // Persistent state across every tab (preserved across hanzod restarts & tab switches)
   const [initialLoading, setInitialLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState(false)
 
+  const [failedReads, setFailedReads] = useState<ScienceRead[]>([])
+  const activeRefresh = useRef<AbortController | null>(null)
   const everConnectedRef = useRef(false)
   const reconnectAttemptsRef = useRef(0)
   const [hanzod, setHanzod] = useState<HanzodConnectionSnapshot>(() => ({
@@ -183,6 +199,7 @@ export function Science({
   const [expectedRuns, setExpectedRuns] = useState<ExpectedRunsSummary>(EMPTY_EXPECTED_RUNS)
   const [sciencePrograms, setSciencePrograms] = useState<ScienceProgramsState>(EMPTY_PROGRAMS)
   const [liveWatch, setLiveWatch] = useState(true)
+  const [sseState, setSseState] = useState<'connected' | 'reconnecting' | 'unsupported' | 'offline'>('reconnecting')
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([])
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>([])
   const [leases, setLeases] = useState<CloudLeaseInfo[]>([])
@@ -258,81 +275,90 @@ export function Science({
 
   const [queueTime, setQueueTime] = useState<number | null>(null)
   const [queueStale, setQueueStale] = useState(false)
-  const refreshController = useRef<AbortController | null>(null)
   const queueSeq = useRef(0)
-  const refreshQueue = useCallback(async (signal: AbortSignal) => {
+  // Jobs, schedules and the fleet are applied together or not at all, so the lanes
+  // never pair a new job list with an old fleet. Each source that fails is named in `failed`.
+  const refreshQueue = useCallback(async (signal: AbortSignal, failed: Set<ScienceRead>) => {
     const seq = ++queueSeq.current
-    try {
-      const [jobs, entries, fleet] = await Promise.all([
-        listWorkflowActivities('gpu-jobs', 500, signal),
-        listSchedules('gpu-jobs', signal),
-        listFleetWorkers(signal),
-      ])
-      if (seq === queueSeq.current && !signal.aborted) {
+    const read = <T,>(source: ScienceRead, request: Promise<T>): Promise<T | null> =>
+      request.catch(() => {
+        failed.add(source)
+        return null
+      })
+    const [jobs, entries, fleet] = await Promise.all([
+      read('Activity', listWorkflowActivities('gpu-jobs', 500, signal)),
+      read('Schedules', listSchedules('gpu-jobs', signal)),
+      read('Fleet', listFleetWorkers(signal)),
+    ])
+    if (seq === queueSeq.current && !signal.aborted) {
+      if (jobs && entries && fleet) {
         setActivities(jobs)
         setWorkers(fleet)
         setSchedules(entries)
         setQueueTime(Date.now())
         setQueueStale(false)
+      } else {
+        setQueueStale(true)
       }
-      return jobs
-    } catch {
-      if (seq === queueSeq.current && !signal.aborted) setQueueStale(true)
-      return []
     }
+    return jobs ?? []
   }, [])
 
   const refreshAll = useCallback(
     async (silent = false) => {
-      if (silent && refreshController.current) return
-      refreshController.current?.abort()
+      activeRefresh.current?.abort()
       const ctl = new AbortController()
-      refreshController.current = ctl
-      if (!silent) setRefreshing(true)
+      activeRefresh.current = ctl
+      setRefreshing(!silent)
+      const timeout = setTimeout(() => ctl.abort(), 25_000)
+      const failed = new Set<ScienceRead>()
+      const load = <T,>(source: ScienceRead, request: Promise<T[]>): Promise<T[]> =>
+        request.catch(() => {
+          failed.add(source)
+          return []
+        })
       try {
         const localWorker = await checkHanzodOnly(ctl.signal)
-        if (ctl.signal.aborted) return
+        if (activeRefresh.current !== ctl) return
         const [stRows, bmRows, expRows, actRows, leaseRows, hypRows, claimRows, artifactRows, expectedSummary, programsState] = await Promise.all([
-          listStudies(undefined, ctl.signal).catch(() => [] as StudyRecord[]),
-          listBenchmarks(undefined, ctl.signal).catch(() => [] as BenchmarkRecord[]),
-          listExperiments({ includeHistoricalRetracted: true, signal: ctl.signal }).catch(
-            () => [] as ExperimentRecord[],
-          ),
-          refreshQueue(ctl.signal),
-          listActiveCloudLeases(['default'], ctl.signal).catch(() => [] as CloudLeaseInfo[]),
-          listHypotheses(undefined, ctl.signal).catch(() => [] as HypothesisRecord[]),
-          listClaims(undefined, ctl.signal).catch(() => [] as ClaimRecord[]),
-          listArtifacts(undefined, undefined, ctl.signal).catch(() => [] as ArtifactRecord[]),
+          load('Studies', listStudies(undefined, ctl.signal)),
+          load('Benchmarks', listBenchmarks(undefined, ctl.signal)),
+          load('Experiments', listExperiments({ includeHistoricalRetracted: true, signal: ctl.signal })),
+          refreshQueue(ctl.signal, failed),
+          load('Leases', listActiveCloudLeases(['default'], ctl.signal)),
+          load('Hypotheses', listHypotheses(undefined, ctl.signal)),
+          load('Claims', listClaims(undefined, ctl.signal)),
+          load('Artifacts', listArtifacts(undefined, undefined, ctl.signal)),
           listExpectedRuns(undefined, ctl.signal).catch(() => null),
           listSciencePrograms(ctl.signal).catch(() => EMPTY_PROGRAMS),
         ])
 
-        if (ctl.signal.aborted) return
+        if (activeRefresh.current !== ctl) return
         setExpectedRuns((previous) => expectedSummary ?? { ...previous, unavailable: true })
         setSciencePrograms(programsState)
         const [runRows, machineRows] = await Promise.all([
-          listRuns({
+          load('Runs', listRuns({
             includeLocalHanzod: Boolean(localWorker),
+            requireCloud: !isDesktop,
             localOrigin: resolveLocalHanzodOrigin(),
             maxPages: 10,
-            requireCloud: true,
             signal: ctl.signal,
-          }),
-          listLinkedMachines({
+          })),
+          load('Machines', listLinkedMachines({
             localWorker,
             leases: leaseRows,
             signal: ctl.signal,
-          }).catch(() => [] as LinkedMachine[]),
+          })),
         ])
 
-        if (ctl.signal.aborted) return
+        if (activeRefresh.current !== ctl) return
         const [opRows, summaryData] = await Promise.all([
-          listOpportunities({
+          load('Opportunities', listOpportunities({
             studies: stRows,
             experiments: expRows,
             runs: runRows,
             signal: ctl.signal,
-          }).catch(() => [] as OpportunityItem[]),
+          })),
           buildResearchSummary({
             studies: stRows,
             benchmarks: bmRows,
@@ -345,8 +371,10 @@ export function Science({
           }),
         ])
 
-        if (ctl.signal.aborted) return
-        setError(null)
+        if (activeRefresh.current !== ctl) return
+        if (ctl.signal.aborted) throw new Error('timeout')
+        setError(false)
+        setFailedReads([...failed])
         setStudies(stRows)
         setBenchmarks(bmRows)
         setExperiments(expRows)
@@ -358,80 +386,78 @@ export function Science({
         setMachines(machineRows)
         setOpportunities(opRows)
         setSummary(summaryData)
-      } catch (e) {
-        if (!ctl.signal.aborted) {
-          setError(e instanceof Error ? e.message : String(e))
+      } catch {
+        if (activeRefresh.current === ctl) {
+          setError(true)
           setExpectedRuns((previous) => ({ ...previous, unavailable: true }))
         }
       } finally {
-        if (refreshController.current === ctl) {
-          refreshController.current = null
+        clearTimeout(timeout)
+        if (activeRefresh.current === ctl) {
           setInitialLoading(false)
           setRefreshing(false)
+          activeRefresh.current = null
         }
       }
     },
-    [checkHanzodOnly, refreshQueue],
+    [checkHanzodOnly, isDesktop, refreshQueue],
   )
 
   useEffect(() => {
     void refreshAll()
     return () => {
-      refreshController.current?.abort()
-      refreshController.current = null
+      const pending = activeRefresh.current
+      activeRefresh.current = null
+      pending?.abort()
     }
   }, [refreshAll])
 
-  // Ten-second ticks only refresh the visible operational data. A full
-  // snapshot reconciles metadata once a minute. Never overlap requests.
+  const upsertActivity = useCallback((act: WorkflowActivity) => {
+    setActivities((prev) => {
+      const idx = prev.findIndex((x) => x.activityId === act.activityId)
+      if (idx >= 0) {
+        const copy = [...prev]
+        copy[idx] = act
+        return copy
+      }
+      return [act, ...prev]
+    })
+  }, [])
+
+  // Real live SSE stream (/v1/workflow/events) — zero polling loops
   useEffect(() => {
-    if (!liveWatch) return
-    let tick = 0
-    let active: AbortController | undefined
-    const timer = setInterval(async () => {
-      if (document.hidden || refreshController.current) return
-      if (++tick % 6 === 0) {
-        void refreshAll(true)
-        return
-      }
-      if (!['overview', 'studies', 'schedules', 'machines'].includes(activeTab)) return
-      const ctl = new AbortController()
-      active = ctl
-      refreshController.current = ctl
-      const operationsOnly = activeTab === 'machines' || activeTab === 'schedules'
-      try {
-        const [freshRuns, expected] = await Promise.all([
-          operationsOnly ? undefined : listRuns({
-            includeLocalHanzod: hanzod.mode === 'connected',
-            localOrigin: resolveLocalHanzodOrigin(),
-            maxPages: 10,
-            requireCloud: true,
-            signal: ctl.signal,
-          }),
-          operationsOnly ? undefined : listExpectedRuns(undefined, ctl.signal).catch(() => null),
-          refreshQueue(ctl.signal),
-        ])
-        if (ctl.signal.aborted || operationsOnly) return
-        if (freshRuns) setRuns(freshRuns)
-        setExpectedRuns((previous) => expected ?? { ...previous, unavailable: true })
-        setError(null)
-      } catch (e) {
-        if (!ctl.signal.aborted) {
-          setExpectedRuns((previous) => ({ ...previous, unavailable: true }))
-          setError(e instanceof Error ? e.message : String(e))
-          ctl.abort()
-        }
-      } finally {
-        if (refreshController.current === ctl) refreshController.current = null
-        active = undefined
-      }
-    }, LIVE_WATCH_INTERVAL_MS)
-    return () => {
-      clearInterval(timer)
-      active?.abort()
-      if (active && refreshController.current === active) refreshController.current = null
+    if (!liveWatch || !bearer()) {
+      setSseState('offline')
+      return
     }
-  }, [activeTab, liveWatch, hanzod.mode, refreshAll, refreshQueue])
+    const ctl = new AbortController()
+    let debounce: ReturnType<typeof setTimeout> | null = null
+    const scheduleRefresh = () => {
+      if (debounce) return
+      debounce = setTimeout(() => {
+        debounce = null
+        if (!ctl.signal.aborted && !activeRefresh.current) {
+          void refreshAll(true)
+        }
+      }, SSE_REFRESH_DEBOUNCE_MS)
+    }
+    void subscribeWorkflowEvents({
+      signal: ctl.signal,
+      onConnectionChange: (st) => setSseState(st),
+      onEvent: (ev) => {
+        if (ev.activityId) {
+          void describeWorkflowActivity(ev.activityId, ev.runId)
+            .then((snap) => upsertActivity(snap))
+            .catch(() => {})
+        }
+        scheduleRefresh()
+      },
+    })
+    return () => {
+      ctl.abort()
+      if (debounce) clearTimeout(debounce)
+    }
+  }, [liveWatch, refreshAll, upsertActivity])
 
   // Automatic Desktop `hanzod` reconnect loop when `hanzod` restarts (preserves session & active view state)
   useEffect(() => {
@@ -451,18 +477,6 @@ export function Science({
       clearTimeout(timer)
     }
   }, [hanzod.mode, hanzod.reconnectAttempts, checkHanzodOnly, refreshAll])
-
-  const upsertActivity = useCallback((act: WorkflowActivity) => {
-    setActivities((prev) => {
-      const idx = prev.findIndex((x) => x.activityId === act.activityId)
-      if (idx >= 0) {
-        const copy = [...prev]
-        copy[idx] = act
-        return copy
-      }
-      return [act, ...prev]
-    })
-  }, [])
 
   const reloadSchedules = useCallback(async () => {
     const schRows = await listSchedules('gpu-jobs')
@@ -495,7 +509,10 @@ export function Science({
   const activeOrgName = currentOrg() || 'personal'
   const projectName = activeProject()
 
+  const unavailable = (...sources: ScienceRead[]) => sources.some((source) => failedReads.includes(source))
+  const tabReady = !initialLoading && !error && !COMPLETE_READS[activeTab].some((source) => failedReads.includes(source))
   const tabCount = (tab: ScienceTab): number | undefined => {
+    if (error || COMPLETE_READS[tab].some((source) => failedReads.includes(source))) return undefined
     switch (tab) {
       case 'overview':
         return undefined
@@ -518,126 +535,137 @@ export function Science({
     <YStack
       data-slot="science-workbench"
       flex={1}
+      minW={0}
       minH={0}
       overflowY="auto"
       overflowX="hidden"
-      p="$3.5"
+      p="$3"
       $md={{ p: '$6' }}
       gap="$4"
-      $platform-web={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
     >
-      {/* Product Header & Active Transport Hierarchy */}
-      <YStack gap="$2.5">
-        <XStack items="flex-start" justify="space-between" flexWrap="wrap" gap="$3">
-          <XStack items="center" gap="$3" flex={1} flexBasis={240} minW={0}>
-            <CatalogAppIcon id="science" size={40} framed decorative />
-            <YStack gap={2} flex={1} minW={0}>
-              <Text render="h1" fontSize="$6" fontWeight="600" color="$ink" data-slot="science-title">
-                Hanzo Research Labs
-              </Text>
-              <Text fontSize="$2" color="$soft" data-slot="science-subtitle">
-                {t('Decentralized training, discovery, experimentation and autonomous evolution')}
-              </Text>
-            </YStack>
-          </XStack>
-
-          <XStack items="center" gap="$2" flexWrap="wrap">
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-coscientist"
-              onPress={() => setCoScientistOpen(true)}
-            >
-              <FlaskConical size={14} aria-hidden />
-              {t('Co-scientist')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-publish"
-              onPress={() => setPublishOpen(true)}
-            >
-              <Globe size={14} aria-hidden />
-              {t('Publish')}
-            </Button>
-            <Button
-              size="sm"
-              variant={liveWatch ? 'outline' : 'ghost'}
-              data-slot="science-live-watch-toggle"
-              onPress={() => setLiveWatch((v) => !v)}
-            >
-              <Radio size={14} aria-hidden />
-              {liveWatch ? t('Live Watch: 10s') : t('Live Watch: Off')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-slot="science-refresh"
-              disabled={refreshing}
-              onPress={() => void refreshAll()}
-            >
-              <RefreshCw size={14} aria-hidden />
-              {t('Refresh')}
-            </Button>
-          </XStack>
+      {/* Single consistent dashboard header (matches Flow / Bots / Drive) */}
+      <XStack items="center" justify="space-between" flexWrap="wrap" gap="$3">
+        <XStack items="center" gap="$3" grow={1} shrink={1} flexBasis={260} minW={0}>
+          <CatalogAppIcon id="science" size={36} framed decorative />
+          <YStack gap={2} flex={1} minW={0}>
+            <Text render="h1" fontSize="$6" fontWeight="600" color="$ink" data-slot="science-title">
+              {t('Science')}
+            </Text>
+            <Text fontSize="$1" color="$quiet" fontFamily="$mono" data-slot="science-subtitle">
+              {`${summary.onlineMachines} nodes · ${summary.totalGpus} GPUs · ${summary.activeRuns} active · ${activeOrgName}/${projectName}`}
+            </Text>
+          </YStack>
         </XStack>
 
-        {/* Research Workspace & Transport Strip */}
-        <XStack
-          data-slot="science-workspace-strip"
-          items="center"
-          justify="space-between"
-          flexWrap="wrap"
-          gap="$2"
-          px="$3"
-          py="$2"
-          rounded="$3"
-          borderWidth={1}
-          borderColor="$edge"
-        >
-          <XStack items="center" gap="$2" flexWrap="wrap">
-            <Text fontSize="$1" fontWeight="600" color="$ink">
-              {t('Research workspace')}
-            </Text>
-            <Text fontSize="$1" color="$quiet">
-              · {t('One interface across Web, Desktop and Cloud')}
+        <XStack items="center" gap="$2" flexWrap="wrap" maxW="100%" minW={0}>
+          <XStack
+            px="$2"
+            py={4}
+            rounded="$2"
+            bg={hanzod.mode === 'connected' ? '$raised' : '$hover'}
+            items="center"
+            gap="$1"
+            data-slot="hanzod-transport-pill"
+          >
+            <Cpu size={11} aria-hidden />
+            <Text fontSize="$1" fontFamily="$mono" color="$ink">
+              {hanzod.mode === 'connected'
+                ? `hanzod (${hanzod.worker?.worker_id || hanzod.sandbox || 'local'})`
+                : hanzod.mode === 'reconnecting'
+                  ? 'hanzod (reconnecting…)'
+                  : 'hanzod (fleet)'}
             </Text>
           </XStack>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-coscientist"
+            onPress={() => setCoScientistOpen(true)}
+          >
+            <FlaskConical size={14} aria-hidden />
+            {t('Co-scientist')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-publish"
+            onPress={() => setPublishOpen(true)}
+          >
+            <Globe size={14} aria-hidden />
+            {t('Publish')}
+          </Button>
+          <Button
+            size="sm"
+            variant={liveWatch ? 'outline' : 'ghost'}
+            data-slot="science-live-watch-toggle"
+            onPress={() => setLiveWatch((v) => !v)}
+          >
+            <Radio size={14} aria-hidden />
+            {liveWatch
+              ? sseState === 'reconnecting'
+                ? t('Live SSE · reconnecting')
+                : t('Live SSE')
+              : t('Live SSE: Off')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-slot="science-refresh"
+            disabled={refreshing}
+            onPress={() => void refreshAll()}
+          >
+            <RefreshCw size={14} aria-hidden />
+            {t('Refresh')}
+          </Button>
+        </XStack>
+      </XStack>
 
-          <XStack items="center" gap="$2" flexWrap="wrap">
-            <XStack px="$2" py={2} rounded="$2" bg="$hover" items="center" gap="$1">
-              <Cloud size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink">
-                Cloud /v1/research ({activeOrgName}/{projectName})
-              </Text>
-            </XStack>
+      {/* Tab order is SCIENCE_TABS */}
+      <XStack
+        data-slot="science-tabs"
+        role="tablist"
+        aria-label="Hanzo Science sections"
+        items="center"
+        gap="$1"
+        flexWrap="wrap"
+        borderBottomWidth={1}
+        borderColor="$edge"
+        pb="$2"
+      >
+        {SCIENCE_TABS.map((id) => {
+          const on = activeTab === id
+          const count = tabCount(id)
+          return (
             <XStack
-              px="$2"
-              py={2}
-              rounded="$2"
-              bg={hanzod.mode === 'connected' ? '$raised' : '$hover'}
+              key={id}
+              render="button"
+              role="tab"
+              aria-selected={on}
+              data-slot={`science-tab-${id}`}
+              onClick={() => navigateTab(id)}
+              px="$3"
+              py="$1.5"
+              minH={44}
+              $md={{ minH: 32 }}
+              rounded="$3"
+              bg={on ? '$raised' : 'transparent'}
+              cursor="pointer"
               items="center"
-              gap="$1"
-              data-slot="hanzod-transport-pill"
+              gap="$1.5"
+              hoverStyle={{ bg: on ? '$raised' : '$hover' }}
             >
-              <Cpu size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink">
-                {hanzod.mode === 'connected'
-                  ? `hanzod (${hanzod.worker?.worker_id || hanzod.sandbox || 'local'})`
-                  : hanzod.mode === 'reconnecting'
-                    ? 'hanzod (reconnecting…)'
-                    : 'hanzod (linked fleet)'}
+              <Text fontSize="$2" fontWeight={on ? '600' : '400'} color={on ? '$ink' : '$quiet'}>
+                {t(SCIENCE_TAB_LABELS[id])}
               </Text>
+              {typeof count === 'number' ? (
+                <Text fontSize="$1" color="$quiet" fontFamily="$mono">
+                  {count}
+                </Text>
+              ) : null}
             </XStack>
-            <XStack px="$2" py={2} rounded="$2" bg="$hover" items="center" gap="$1">
-              <Activity size={11} aria-hidden />
-              <Text fontSize="$1" fontFamily="$mono" color="$ink">
-                hanzoai/tasks (gpu-jobs)
-              </Text>
-            </XStack>
-          </XStack>
-        </XStack>
-      </YStack>
+          )
+        })}
+      </XStack>
 
       {/* Guest / Signed-Out Cloud Notice */}
       {!bearer() ? (
@@ -653,7 +681,7 @@ export function Science({
           flexWrap="wrap"
           gap="$2.5"
         >
-          <YStack flex={1} minW={200} gap={2}>
+          <YStack flex={1} minW={0} gap={2}>
             <Text fontSize="$2" fontWeight="600" color="$ink">
               {t('Viewing local Science workspace without a Cloud session')}
             </Text>
@@ -710,57 +738,29 @@ export function Science({
         </XStack>
       ) : null}
 
-      {/* Tab order is SCIENCE_TABS */}
-      <XStack
-        data-slot="science-tabs"
-        role="tablist"
-        aria-label="Hanzo Science sections"
-        items="center"
-        gap="$1"
-        flexWrap="wrap"
-        borderBottomWidth={1}
-        borderColor="$edge"
-        pb="$2"
-      >
-        {SCIENCE_TABS.map((id) => {
-          const on = activeTab === id
-          const count = tabCount(id)
-          return (
-            <XStack
-              key={id}
-              render="button"
-              role="tab"
-              aria-selected={on}
-              data-slot={`science-tab-${id}`}
-              onClick={() => navigateTab(id)}
-              px="$3"
-              py="$1.5"
-              rounded="$3"
-              bg={on ? '$raised' : 'transparent'}
-              cursor="pointer"
-              items="center"
-              gap="$1.5"
-              hoverStyle={{ bg: on ? '$raised' : '$hover' }}
-            >
-              <Text fontSize="$2" fontWeight={on ? '600' : '400'} color={on ? '$ink' : '$quiet'}>
-                {t(SCIENCE_TAB_LABELS[id])}
-              </Text>
-              {typeof count === 'number' ? (
-                <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-                  {count}
-                </Text>
-              ) : null}
-            </XStack>
-          )
-        })}
-      </XStack>
-
-      {error ? (
-        <XStack p="$3" rounded="$3" bg="$hover" items="center" gap="$2">
+      {error || failedReads.length > 0 ? (
+        <XStack
+          data-slot="science-read-error"
+          role="status"
+          p="$3"
+          rounded="$3"
+          bg="$hover"
+          items="center"
+          flexWrap="wrap"
+          gap="$2"
+        >
           <ShieldAlert size={15} aria-hidden />
-          <Text fontSize="$2" color="$ink">
-            {error}
-          </Text>
+          <YStack flex={1} minW={0} gap={2}>
+            <Text fontSize="$2" color="$ink">
+              {error ? t('Science could not refresh. Please try again.') : t('Some Science sources could not be loaded.')}
+            </Text>
+            {!error ? (
+              <Text fontSize="$1" color="$quiet">{failedReads.map((read) => t(read)).join(', ')}</Text>
+            ) : null}
+          </YStack>
+          <Button size="sm" variant="outline" disabled={refreshing} onPress={() => void refreshAll()}>
+            {t('Retry')}
+          </Button>
         </XStack>
       ) : null}
 
@@ -773,37 +773,45 @@ export function Science({
         </YStack>
       ) : null}
 
-      {!initialLoading && (activeTab === 'overview' || activeTab === 'machines') ? (
+      {!initialLoading && !error && (activeTab === 'overview' || activeTab === 'machines') ? (
         <QueueWatch jobs={activities} workers={workers} schedules={schedules}
           stale={queueStale} refreshed={queueTime} navigate={navigateTab} />
       ) : null}
 
-      {!initialLoading && activeTab === 'overview' ? (
+      {tabReady && activeTab === 'overview' ? (
         <>
           <XStack gap="$3" flexWrap="wrap" items="stretch">
-            <Scoreboard runs={runs} hypotheses={hypotheses} claims={claims} artifacts={artifactsOf} />
-            <BenchmarkPanel
-              benchmarks={benchmarks}
-              runs={runs}
-              artifacts={artifactsOf}
-              openAll={() => navigateTo(`${sciencePath('studies')}?section=benchmarks`)}
-            />
+            {!unavailable('Hypotheses', 'Claims', 'Artifacts') ? (
+              <Scoreboard runs={runs} hypotheses={hypotheses} claims={claims} artifacts={artifactsOf} />
+            ) : null}
+            {!unavailable('Artifacts') ? (
+              <BenchmarkPanel
+                benchmarks={benchmarks}
+                runs={runs}
+                artifacts={artifactsOf}
+                openAll={() => navigateTo(`${sciencePath('studies')}?section=benchmarks`)}
+              />
+            ) : null}
           </XStack>
-          <HypothesisBoard
-            hypotheses={hypotheses}
-            studies={studies}
-            runs={runs}
-            experiments={experiments}
-            jobs={activities}
-            openStudy={(id) => navigateTo(`${sciencePath('studies')}?study=${encodeURIComponent(id)}&section=runs`)}
-          />
-          <LatestRuns runs={runs} artifacts={artifactsOf} />
+          {!unavailable('Hypotheses', 'Activity') ? (
+            <HypothesisBoard
+              hypotheses={hypotheses}
+              studies={studies}
+              runs={runs}
+              experiments={experiments}
+              jobs={activities}
+              openStudy={(id) => navigateTo(`${sciencePath('studies')}?study=${encodeURIComponent(id)}&section=runs`)}
+            />
+          ) : null}
+          {!unavailable('Artifacts') ? <LatestRuns runs={runs} artifacts={artifactsOf} /> : null}
         </>
       ) : null}
 
-      {!initialLoading && activeTab === 'overview' ? (
+      {tabReady && activeTab === 'overview' ? (
         <OverviewTab
           summary={summary}
+          activityUnavailable={failedReads.includes('Activity')}
+          machinesUnavailable={failedReads.includes('Machines')}
           experiments={experiments}
           serving={serving}
           opportunities={opportunities}
@@ -824,21 +832,27 @@ export function Science({
         />
       ) : null}
 
-      {!initialLoading && activeTab === 'studies' ? (
+      {tabReady && activeTab === 'studies' ? (
         <StudiesTab
           studies={studies}
           benchmarks={benchmarks}
           runs={runs}
-          runArtifacts={artifactsOf}
+          runArtifacts={unavailable('Artifacts') ? null : artifactsOf}
           allExperiments={experiments}
+          unavailable={{
+            studies: failedReads.includes('Studies'),
+            benchmarks: failedReads.includes('Benchmarks'),
+            experiments: failedReads.includes('Experiments'),
+            runs: failedReads.includes('Runs'),
+          }}
           initialSelectedExperiment={inspectExp}
           onClearInitialExperiment={() => setInspectExp(null)}
         />
       ) : null}
 
-      {!initialLoading && activeTab === 'serving' ? <ServingTab points={serving} /> : null}
+      {tabReady && activeTab === 'serving' ? <ServingTab points={serving} /> : null}
 
-      {!initialLoading && activeTab === 'autonomy' ? (
+      {tabReady && activeTab === 'autonomy' ? (
         <AutonomyTab
           opportunities={opportunities}
           experiments={experiments}
@@ -851,7 +865,7 @@ export function Science({
         />
       ) : null}
 
-      {!initialLoading && activeTab === 'machines' ? (
+      {tabReady && activeTab === 'machines' ? (
         <MachinesTab
           machines={machines}
           leases={leases}
@@ -862,7 +876,7 @@ export function Science({
         />
       ) : null}
 
-      {!initialLoading && activeTab === 'schedules' ? (
+      {tabReady && activeTab === 'schedules' ? (
         <SchedulesTab
           schedules={schedules}
           machines={machines}
@@ -870,7 +884,7 @@ export function Science({
         />
       ) : null}
 
-      {!initialLoading && activeTab === 'evolution' ? (
+      {tabReady && activeTab === 'evolution' ? (
         <EvolutionTab
           selectedAppId={evolutionAppId}
           studies={studies}

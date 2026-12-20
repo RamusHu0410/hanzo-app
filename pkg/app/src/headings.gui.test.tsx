@@ -78,7 +78,7 @@ describe('Science', () => {
   test('has one h1', async () => {
     at = await mount()
     await at.draw(createElement(Science as never))
-    expect(h1s()).toEqual(['Hanzo Research Labs'])
+    expect(h1s()).toEqual(['Science'])
   })
 })
 

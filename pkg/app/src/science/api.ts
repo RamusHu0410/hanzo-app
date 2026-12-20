@@ -545,9 +545,9 @@ export async function listRuns(
     completion?: string
     project?: string
     includeLocalHanzod?: boolean
+    requireCloud?: boolean
     localOrigin?: string
     maxPages?: number
-    requireCloud?: boolean
     signal?: AbortSignal
   } = {},
 ): Promise<RunRecord[]> {
@@ -561,7 +561,7 @@ export async function listRuns(
       },
       params.signal,
       params.maxPages ?? RUNS_PAGES,
-    ).catch((error) => {
+    ).catch((error: unknown) => {
       if (params.requireCloud) throw error
       return [] as unknown[]
     }),
@@ -1915,7 +1915,7 @@ function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity 
   const actTypeObj = asObj(a.activityType ?? a.type)
   const id = asStr(exec.workflowId || a.activityId || a.id, fallbackId)
   const runId = asStr(exec.runId || a.runId, id)
-  const typeName = asStr(actTypeObj.name || a.type || a.activityType, 'research.bench')
+  const typeName = asStr(actTypeObj.name) || asStr(asObj(a.type).name) || asStr(a.type) || asStr(a.activityType) || 'unknown'
   const started = asStr(a.startedTime || a.startTime) || undefined
   const closed = asStr(a.closedTime || a.closeTime) || undefined
   let durationMs: number | null = null
@@ -1927,7 +1927,7 @@ function parseWorkflowActivity(raw: unknown, fallbackId = ''): WorkflowActivity 
     }
   }
 
-  let failureText = ''
+  let failureText = asStr(a.failureCause)
   if (typeof a.failure === 'string') {
     failureText = a.failure
   } else if (a.failure && typeof a.failure === 'object') {
@@ -2034,6 +2034,7 @@ export interface DispatchActivityInput {
   whenIdleOnly?: boolean
   requiredBackend?: string
   maxComputeSeconds?: number
+  deviceResources?: { memoryGiB: number; diskGiB: number }
   extraInput?: Record<string, unknown>
   namespace?: string
 }
@@ -2045,18 +2046,35 @@ export async function dispatchResearchActivities(input: DispatchActivityInput): 
   const rawTargets = parseTargets(input.targets)
   const targets = rawTargets.length > 0 ? rawTargets : ['any']
 
+  const device = input.deviceResources
+  if (device) {
+    const host = targets[0] ?? ''
+    if (actType !== 'hanzod.run' || targets.length !== 1 || !/^[a-z0-9][a-z0-9._-]*$/.test(host)
+        || ['any', 'gpu-jobs', 'shared'].includes(host)) {
+      throw new Error('Select one linked host for a device job.')
+    }
+    if (!input.command?.trim() || !Number.isSafeInteger(device.memoryGiB) || device.memoryGiB < 1
+        || !Number.isSafeInteger(device.diskGiB) || device.diskGiB < 0) {
+      throw new Error('Enter a command, positive memory and non-negative disk space in whole GiB.')
+    }
+  }
   const dispatched: WorkflowActivity[] = []
   for (let idx = 0; idx < targets.length; idx++) {
     const rawTarget = targets[idx]!
     const isTargeted = rawTarget.toLowerCase() !== 'any' && rawTarget !== 'gpu-jobs'
     const cleanMachine = isTargeted ? rawTarget.replace(/^gpu:/, '') : 'any'
-    const taskQueue = resolveTaskQueue(rawTarget)
-    const scheduleToCloseTimeout = isTargeted ? '72h' : '24h'
+    const taskQueue = device ? `queue:${cleanMachine}.p3` : resolveTaskQueue(rawTarget)
+    const scheduleToCloseTimeout = device ? `${Math.max(60, Math.floor(input.maxComputeSeconds || 1800)) + 300}s` : isTargeted ? '72h' : '24h'
 
     const payload: Record<string, unknown> = {
       ...(input.extraInput ?? {}),
       when_idle_only: whenIdleOnly,
       allow_when_busy: !whenIdleOnly,
+    }
+    if (device) {
+      payload.memory_gb = device.memoryGiB
+      payload.disk_gb = device.diskGiB
+      payload.sync_cloud = false
     }
     if (isTargeted) payload.target_machine = cleanMachine
     if (input.command?.trim()) payload.command = input.command.trim()
@@ -2089,7 +2107,7 @@ export async function dispatchResearchActivities(input: DispatchActivityInput): 
       activityType: { name: actType },
       taskQueue,
       input: payload,
-      retryPolicy: { ...DEFAULT_RETRY_POLICY },
+      retryPolicy: device ? { ...DEFAULT_RETRY_POLICY, maximumAttempts: 1 } : { ...DEFAULT_RETRY_POLICY },
       heartbeatTimeout: '60s',
       startToCloseTimeout: input.maxComputeSeconds ? `${Math.max(60, Math.floor(input.maxComputeSeconds))}s` : '1800s',
       scheduleToCloseTimeout,
@@ -2104,6 +2122,7 @@ export async function dispatchResearchActivities(input: DispatchActivityInput): 
       },
     )
     const parsed = parseWorkflowActivity(resp, jobId)
+    if (parsed.activityType === 'unknown') parsed.activityType = actType
     if (!parsed.input) parsed.input = payload
     dispatched.push(parsed)
   }

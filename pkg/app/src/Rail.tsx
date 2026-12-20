@@ -531,7 +531,7 @@ export function useNavEntries({
           {
             id: 'science',
             slot: 'rail-science',
-            label: t('Research Labs'),
+            label: t('Science'),
             href: SCIENCE,
             on: mode === 'research',
             icon: betaIcon('science'),

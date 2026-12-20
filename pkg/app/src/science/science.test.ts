@@ -28,6 +28,7 @@ import {
   subscribeWorkflowEvents,
   triggerSchedule,
 } from './api'
+import { deriveBenchmarkDeltas } from './BenchmarkDeltaPanel'
 import { scienceNav } from './nav'
 import {
   classifyVerdict,
@@ -669,7 +670,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
           JSON.stringify({
             activityId: b.activityId,
             runId: b.runId,
-            activityType: b.activityType,
+            type: b.activityType,
             taskQueue: b.taskQueue,
             status: 'ACTIVITY_TASK_STATE_SCHEDULED',
             attempt: 1,
@@ -769,6 +770,22 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     })
     expect(fanout).toHaveLength(2)
     expect(fanout.map((f) => f.taskQueue)).toEqual(['gpu:evo', 'gpu:dgx'])
+
+    const device = {
+      targets: 'dgx', activityType: 'hanzod.run', command: 'hostname',
+      deviceResources: { memoryGiB: 4, diskGiB: 8 },
+    }
+    const [queued] = await dispatchResearchActivities(device)
+    expect(queued).toMatchObject({
+      taskQueue: 'queue:dgx.p3', activityType: 'hanzod.run',
+      input: { target_machine: 'dgx', memory_gb: 4, disk_gb: 8, sync_cloud: false },
+    })
+    for (const targets of ['any', '', 'gpu-jobs', 'dgx,evo', 'gpu:dgx']) {
+      await expect(dispatchResearchActivities({ ...device, targets })).rejects.toThrow('one linked host')
+    }
+    await expect(dispatchResearchActivities({
+      ...device, deviceResources: { memoryGiB: 0, diskGiB: 1 },
+    })).rejects.toThrow('whole GiB')
 
     const canceled = await cancelWorkflowActivity(fanout[0]!.activityId, fanout[0]!.runId)
     expect(canceled.status).toBe('ACTIVITY_TASK_STATE_CANCELED')
@@ -932,5 +949,65 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
 
     const programs = await listSciencePrograms()
     expect(programs).toEqual({ available: false, programs: [] })
+  })
+
+  test('deriveBenchmarkDeltas computes baseline vs latest gains and regressions', () => {
+    const rows = deriveBenchmarkDeltas([
+      {
+        id: 'ifbench-r0',
+        benchmark: 'ifbench-official-100',
+        study: 'methods-cross-agent-science-v1',
+        system: 'zen7-r0',
+        baseline: true,
+        when: '2026-12-19T20:00:00Z',
+        measures: [{ category: 'strict', metric: 'pass_rate', value: 0.37, n: 37, of: 100 }],
+      },
+      {
+        id: 'ifbench-r1',
+        benchmark: 'ifbench-official-100',
+        study: 'methods-cross-agent-science-v1',
+        system: 'zen7-r1',
+        baseline: false,
+        when: '2026-12-19T22:10:00Z',
+        measures: [{ category: 'strict', metric: 'pass_rate', value: 0.51, n: 51, of: 100 }],
+      },
+      {
+        id: 'ablation-r0',
+        benchmark: 'ifbench-ablation-30',
+        study: 'methods-cross-agent-science-v1',
+        system: 'zen7-r1',
+        baseline: true,
+        when: '2026-12-19T20:49:00Z',
+        measures: [{ category: 'strict', metric: 'pass_rate', value: 0.467, n: 14, of: 30 }],
+      },
+      {
+        id: 'ablation-r2',
+        benchmark: 'ifbench-ablation-30',
+        study: 'methods-cross-agent-science-v1',
+        system: 'zen7-r2-wrapper',
+        baseline: false,
+        when: '2026-12-19T21:01:00Z',
+        measures: [{ category: 'strict', metric: 'pass_rate', value: 0.333, n: 10, of: 30 }],
+      },
+    ])
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      benchmark: 'ifbench-official-100',
+      baselineScore: 37,
+      latestScore: 51,
+      delta: 14,
+      direction: 'gain',
+      n: 51,
+      of: 100,
+    })
+    expect(rows[1]).toMatchObject({
+      benchmark: 'ifbench-ablation-30',
+      baselineScore: 46.7,
+      latestScore: 33.3,
+      delta: -13.4,
+      direction: 'loss',
+      n: 10,
+      of: 30,
+    })
   })
 })
