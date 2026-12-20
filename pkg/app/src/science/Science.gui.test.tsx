@@ -585,6 +585,112 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     expect(document.querySelector('[data-slot="studies-source-unavailable"]')).toBeNull()
   })
 
+  test.each([
+    ['/v1/research/artifacts', 'Artifacts', ['science-scoreboard', 'science-benchmarks', 'science-latest-runs']],
+    ['/v1/research/claims', 'Claims', ['science-scoreboard']],
+    ['/v1/research/hypotheses', 'Hypotheses', ['science-scoreboard', 'science-hypotheses']],
+  ])('names a failed %s read and hides the evidence panels that would read it as empty', async (source, label, hidden) => {
+    state.path = '/science'
+    let available = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/workflow/events')) return new Response(null, { status: 404 })
+      if (!available && url.includes(source)) return new Response('{}', { status: 401 })
+      if (url.includes('/v1/research/runs')) {
+        return new Response(JSON.stringify({ data: [{ id: 'ledger-run', benchmark: 'gpqa', system: 'zen', when: '2026-12-19T00:00:00Z', completion: 'complete' }] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ data: [], activities: [] }), { status: 200 })
+    }) as typeof fetch
+
+    at = await mount()
+    await at.draw(createElement(Science, { desktopHint: false }))
+    const notice = () => document.querySelector('[data-slot="science-read-error"]')
+    const panel = (slot: string) => document.querySelector(`[data-slot="${slot}"]`)
+    await vi.waitFor(() => expect(notice()?.textContent).toContain(label))
+    expect(panel('science-overview')).not.toBeNull()
+    for (const slot of hidden) expect(panel(slot)).toBeNull()
+
+    available = true
+    await tap(notice()!.querySelector('button')!)
+    await vi.waitFor(() => {
+      expect(notice()).toBeNull()
+      for (const slot of hidden) expect(panel(slot)).not.toBeNull()
+    })
+  })
+
+  test('a failed queue read is named, marks the queue stale and draws no empty lanes', async () => {
+    state.path = '/science'
+    let available = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/workflow/events')) return new Response(null, { status: 404 })
+      if (!available && url.includes('/v1/workflow/namespaces/gpu-jobs/activities')) return new Response('{}', { status: 401 })
+      return new Response(JSON.stringify({ data: [], activities: [] }), { status: 200 })
+    }) as typeof fetch
+
+    at = await mount()
+    await at.draw(createElement(Science, { desktopHint: false }))
+    const notice = () => document.querySelector('[data-slot="science-read-error"]')
+    const queue = () => document.querySelector('[data-slot="science-queue-watch"]')
+    await vi.waitFor(() => expect(notice()?.textContent).toContain('Activity'))
+    expect(queue()?.textContent).toContain('Refresh failed')
+    expect(queue()?.textContent).toContain('The queue has not answered yet.')
+    expect(document.querySelector('[data-slot="science-job-lanes"]')).toBeNull()
+
+    available = true
+    await tap(notice()!.querySelector('button')!)
+    await vi.waitFor(() => {
+      expect(notice()).toBeNull()
+      expect(document.querySelector('[data-slot="science-job-lanes"]')).not.toBeNull()
+    })
+  })
+
+  test('a workflow event refreshes the job lanes without a polling timer', async () => {
+    state.path = '/science'
+    let released = false
+    // The stream is the only thing the client reads from the response: a status and a reader.
+    const frames: string[] = []
+    let wake: (() => void) | null = null
+    const push = (frame: string) => {
+      frames.push(frame)
+      wake?.()
+    }
+    const stream = {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: async () => {
+            while (frames.length === 0) await new Promise<void>((resolve) => { wake = resolve })
+            return { done: false, value: new TextEncoder().encode(frames.shift()!) }
+          },
+        }),
+      },
+    } as unknown as Response
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/v1/workflow/events')) return stream
+      if (url.includes('/activities/job-sse-1/')) return new Response('{}', { status: 404 })
+      if (url.includes('/v1/workflow/namespaces/gpu-jobs/activities')) {
+        const activities = released
+          ? [{ execution: { workflowId: 'job-sse-1', runId: 'job-sse-1' }, status: 'ACTIVITY_TASK_STATE_STARTED', type: { name: 'research.bench' }, taskQueue: 'queue:dgx.p2' }]
+          : []
+        return new Response(JSON.stringify({ activities }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    }) as typeof fetch
+
+    at = await mount()
+    await at.draw(createElement(Science, { desktopHint: false }))
+    const running = () => document.querySelector('[data-slot="science-lane-running"]')
+    await vi.waitFor(() => expect(running()?.getAttribute('aria-label')).toBe('Running 0'))
+    expect(document.querySelector('[data-slot="science-live-watch-toggle"]')?.textContent).toContain('Live SSE')
+
+    released = true
+    push('data: {"kind":"activity.started","namespace":"gpu-jobs","workflow_id":"job-sse-1"}\n\n')
+    await vi.waitFor(() => expect(running()?.getAttribute('aria-label')).toBe('Running 1'), { timeout: 8000 })
+  })
+
   test('renders the Live SSE toggle, /v1/science/programs, agent activity, Expected Runs, and Live Runs Explorer', async () => {
     let offline = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
