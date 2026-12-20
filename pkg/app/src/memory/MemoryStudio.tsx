@@ -15,12 +15,16 @@ import { XStack, YStack } from '@hanzo/gui'
 import { Button, Input, Spinner, Text, Textarea } from '@hanzo/ui'
 import {
   Brain,
+  Building2,
   CheckCircle2,
   Cloud,
+  Coins,
   Cpu,
   Download,
   ExternalLink,
+  EyeOff,
   FlaskConical,
+  Globe,
   HardDrive,
   Layers,
   Lock,
@@ -31,6 +35,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -44,21 +49,27 @@ import {
   getEarnings,
   getLocalMemoryEngineUrl,
   HANZO_MEMORY_MARKET_URL,
+  HMEM_HEADER_BYTES,
   listBanks,
   listMountedLocalBanks,
+  MAX_RESALE_ROYALTY_PCT,
   MEMORY_DOMAIN_SLUGS,
   MEMORY_LICENSES,
-  MEMORY_PRICING_MODES,
+  MEMORY_PUBLIC_LICENSES,
   MEMORY_QUANTIZATIONS,
+  MEMORY_RESALE_ROYALTY_PRESETS,
   MEMORY_REVENUE_SPLIT,
   MEMORY_TAB_LABELS,
   MEMORY_TABS,
+  MEMORY_VISIBILITY_MODES,
   memoryTabPath,
   mountLocalBank,
   parseMemoryTab,
   publishBank,
   purchaseBank,
   queueBankTraining,
+  queueLocalPrivateTraining,
+  resaleRoyaltyPctToBps,
   rollbackLocalBanks,
   runMasteryAndControlProbe,
   setLocalMemoryEngineUrl,
@@ -68,14 +79,22 @@ import {
   validateHmemHeader,
   type HmemHeaderValidation,
   type LocalMemoryBanksStatus,
+  type LocalPrivateTrainingResult,
   type MasteryComparisonResult,
   type MemoryBankListing,
   type MemoryEarningsSummary,
+  type MemoryEncryptionEnvelope,
   type MemoryPricingMode,
   type MemoryQuantization,
   type MemoryTab,
+  type MemoryVisibilityMode,
   type QueuedMemoryTrainingJob,
 } from './api'
+import {
+  parseCustomTerms,
+  sanitizeCorpusText,
+  type SanitizeCorpusResult,
+} from './sanitizer'
 
 const OFFLINE_LOCAL_STATUS = (engineUrl: string): LocalMemoryBanksStatus => ({
   online: false,
@@ -232,24 +251,55 @@ export function MemoryStudio({
 
   // Create & Train tab state
   const [createMode, setCreateMode] = useState<'train' | 'publish'>('train')
+  const [createVisibility, setCreateVisibility] = useState<MemoryVisibilityMode>('private')
   const [createName, setCreateName] = useState<string>('')
   const [createDescription, setCreateDescription] = useState<string>('')
   const [createDomain, setCreateDomain] = useState<string>('science.chemistry')
   const [createQuant, setCreateQuant] = useState<MemoryQuantization>('int4')
   const [createLicense, setCreateLicense] = useState<string>('apache-2.0')
-  const [createPricing, setCreatePricing] = useState<MemoryPricingMode>('free')
-  const [createPricePerCall, setCreatePricePerCall] = useState<string>('0.0005')
-  const [createLicensePrice, setCreateLicensePrice] = useState<string>('49')
+  const [createPricePerCallAi, setCreatePricePerCallAi] = useState<string>('0.005')
+  const [createLicensePriceAi, setCreateLicensePriceAi] = useState<string>('49')
+  const [createBuyoutPriceAi, setCreateBuyoutPriceAi] = useState<string>('2500')
+  const [createResaleRoyaltyPct, setCreateResaleRoyaltyPct] = useState<string>('5')
+  const [createBlindMeteredServing, setCreateBlindMeteredServing] = useState<boolean>(true)
   const [createBaseModel, setCreateBaseModel] = useState<string>('zen7')
   const [selectedFileName, setSelectedFileName] = useState<string>('')
   const [selectedFileBytes, setSelectedFileBytes] = useState<Uint8Array | null>(null)
   const [selectedFileSha256, setSelectedFileSha256] = useState<string>('')
   const [selectedHmemCheck, setSelectedHmemCheck] = useState<HmemHeaderValidation | null>(null)
   const [hashingFile, setHashingFile] = useState<boolean>(false)
+
+  // Local Pre-Flight Privacy Sanitizer state (100% client-side, fail-closed for non-private modes)
+  const [corpusText, setCorpusText] = useState<string>('')
+  const [customTermsInput, setCustomTermsInput] = useState<string>('')
+  const [redactSecrets, setRedactSecrets] = useState<boolean>(true)
+  const [redactPii, setRedactPii] = useState<boolean>(true)
+  const [dedupLines, setDedupLines] = useState<boolean>(true)
+  const [sanitizing, setSanitizing] = useState<boolean>(false)
+  const [sanitizationResult, setSanitizationResult] = useState<SanitizeCorpusResult | null>(null)
+  const [sanitizedBytes, setSanitizedBytes] = useState<Uint8Array | null>(null)
+  const [sanitizedFileSha256, setSanitizedFileSha256] = useState<string>('')
+
   const [submittingCreate, setSubmittingCreate] = useState<boolean>(false)
   const [queuedJob, setQueuedJob] = useState<QueuedMemoryTrainingJob | null>(null)
   const [publishedBank, setPublishedBank] = useState<MemoryBankListing | null>(null)
+  const [localPrivateReceipt, setLocalPrivateReceipt] = useState<LocalPrivateTrainingResult | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const requiresSanitization = createVisibility !== 'private'
+  const sanitizationPassed = Boolean(
+    sanitizationResult &&
+      sanitizationResult.shareSafe &&
+      sanitizationResult.verification.remainingSecrets === 0 &&
+      sanitizationResult.verification.remainingPii === 0,
+  )
+  const submitBlockedBySanitizer = requiresSanitization && !sanitizationPassed
+
+  const invalidateSanitization = useCallback(() => {
+    setSanitizationResult(null)
+    setSanitizedBytes(null)
+    setSanitizedFileSha256('')
+  }, [])
 
   // Test & Mastery (A/B Transfer Lab) state
   const [probeBankId, setProbeBankId] = useState<string>('')
@@ -489,6 +539,7 @@ export function MemoryStudio({
     setHashingFile(true)
     setSelectedFileName(file.name)
     setSelectedHmemCheck(null)
+    invalidateSanitization()
     try {
       const buf = new Uint8Array(await file.arrayBuffer())
       setSelectedFileBytes(buf)
@@ -497,6 +548,13 @@ export function MemoryStudio({
       if (file.name.toLowerCase().endsWith('.hmem')) {
         const validation = validateHmemHeader(buf)
         setSelectedHmemCheck(validation)
+        if (validation.valid && validation.declaredPayloadBytes) {
+          const payloadSlice = buf.subarray(
+            HMEM_HEADER_BYTES,
+            HMEM_HEADER_BYTES + validation.declaredPayloadBytes,
+          )
+          setCorpusText(new TextDecoder('utf-8', { fatal: false }).decode(payloadSlice))
+        }
         if (validation.valid && validation.metadata) {
           setCreateMode('publish')
           if (!createName.trim()) setCreateName(validation.metadata.bank_id)
@@ -508,6 +566,9 @@ export function MemoryStudio({
             setCreateQuant(validation.metadata.quant)
           }
         }
+      } else {
+        const decoded = new TextDecoder('utf-8', { fatal: false }).decode(buf)
+        setCorpusText(decoded)
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to hash selected file')
@@ -516,11 +577,86 @@ export function MemoryStudio({
     }
   }
 
+  const handleRunSanitizer = async () => {
+    setActionError(null)
+    setActionNotice(null)
+    const sourceText = corpusText.trim()
+      ? corpusText
+      : selectedFileBytes
+        ? new TextDecoder('utf-8', { fatal: false }).decode(selectedFileBytes)
+        : ''
+    if (!sourceText.trim()) {
+      setActionError(
+        t('Select a corpus/.hmem file or paste sample corpus text before running the local privacy sanitizer.'),
+      )
+      return
+    }
+    setSanitizing(true)
+    try {
+      const customTerms = parseCustomTerms(customTermsInput)
+      const result = await sanitizeCorpusText(sourceText, {
+        customTerms,
+        redactSecrets,
+        redactPii,
+        dedupLines,
+      })
+      setSanitizationResult(result)
+      if (!selectedFileName.toLowerCase().endsWith('.hmem')) {
+        const cleanBytes = new TextEncoder().encode(result.sanitizedText)
+        const cleanSha = await sha256Hex(cleanBytes)
+        setSanitizedBytes(cleanBytes)
+        setSanitizedFileSha256(cleanSha)
+      } else {
+        setSanitizedBytes(selectedFileBytes)
+        setSanitizedFileSha256(selectedFileSha256)
+      }
+      if (result.shareSafe) {
+        setActionNotice(
+          t(
+            'Local privacy audit passed (shareSafe=true · secrets={s}, pii={p}, custom={c}, duplicates={d} · sha256 {sha}).',
+            {
+              s: String(result.counts.secrets),
+              p: String(result.counts.pii),
+              c: String(result.counts.custom),
+              d: String(result.counts.duplicates),
+              sha: shortDigest(result.sanitizationSha256, 16),
+            },
+          ),
+        )
+      } else {
+        setActionError(
+          t(
+            'Fail-closed privacy gate blocked sharing: {s} unredacted secret(s) and {p} unredacted PII item(s) remain. Enable redaction and re-run.',
+            {
+              s: String(result.verification.remainingSecrets),
+              p: String(result.verification.remainingPii),
+            },
+          ),
+        )
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Local privacy sanitization failed')
+    } finally {
+      setSanitizing(false)
+    }
+  }
+
+  const handleSelectVisibility = (mode: MemoryVisibilityMode) => {
+    setCreateVisibility(mode)
+    if (
+      mode === 'public' &&
+      !(MEMORY_PUBLIC_LICENSES as readonly string[]).includes(createLicense)
+    ) {
+      setCreateLicense('apache-2.0')
+    }
+  }
+
   const handleCreateSubmit = async () => {
     setActionError(null)
     setActionNotice(null)
     setQueuedJob(null)
     setPublishedBank(null)
+    setLocalPrivateReceipt(null)
 
     if (!createName.trim()) {
       setActionError(t('Bank name is required.'))
@@ -530,22 +666,128 @@ export function MemoryStudio({
       setActionError(t('Domain slug is required (e.g. science.chemistry or enterprise.docs).'))
       return
     }
-    if (!selectedFileBytes || !selectedFileSha256) {
+
+    // Fail-closed privacy gate for Org, Public Commons, and Sell / Resell / Metered modes
+    if (createVisibility !== 'private' && !sanitizationPassed) {
+      setActionError(
+        t(
+          'Fail-closed privacy gate: run the Local Privacy Sanitizer and pass with 0 remaining secrets/PII before submitting non-private banks.',
+        ),
+      )
+      return
+    }
+
+    const effectiveBytes =
+      createMode === 'train'
+        ? sanitizedBytes ??
+          selectedFileBytes ??
+          (corpusText.trim() ? new TextEncoder().encode(corpusText) : null)
+        : selectedFileBytes
+    const effectiveFileName =
+      selectedFileName || (createMode === 'train' ? `${createDomain.trim() || 'corpus'}.jsonl` : '')
+
+    if (!effectiveBytes || effectiveBytes.byteLength === 0) {
       setActionError(
         createMode === 'publish'
           ? t('Select a .hmem file to validate and publish.')
-          : t('Select a JSONL or document file to hash and compile.'),
+          : t('Select a JSONL/document file or enter corpus text to hash and compile.'),
       )
       return
     }
 
     setSubmittingCreate(true)
     try {
-      const pricePerCall = createPricing === 'metered' ? Number(createPricePerCall) : null
-      const licensePrice = createPricing === 'license' ? Number(createLicensePrice) : null
+      const effectiveSha =
+        (createMode === 'train' && sanitizedFileSha256) ||
+        selectedFileSha256 ||
+        (await sha256Hex(effectiveBytes))
+
+      // Tier 1: Private (Local Only) — stays strictly on local Hanzo Desktop (hanzod :36900), zero cloud upload
+      if (createVisibility === 'private') {
+        if (createMode === 'publish') {
+          const check = validateHmemHeader(effectiveBytes)
+          setSelectedHmemCheck(check)
+          if (!check.valid) {
+            throw new Error(check.error ?? 'Fail-closed: invalid .hmem header')
+          }
+          const receipt: LocalPrivateTrainingResult = {
+            ok: true,
+            local_only: true,
+            engine_url: engineUrl,
+            job_id: `local-hmem-${effectiveSha.slice(0, 12)}`,
+            status: 'verified_local_only',
+            command: `hanzo memory mount --local "${effectiveFileName}"`,
+            domain: createDomain.trim(),
+            dataset_sha256: effectiveSha,
+            sanitization_sha256: sanitizationResult?.sanitizationSha256,
+            note: 'Verified locally on device (0 bytes uploaded to cloud). Mount this .hmem on the Mounted tab via hanzod :36900.',
+          }
+          setLocalPrivateReceipt(receipt)
+          setActionNotice(
+            t('Verified private .hmem locally (sha256 {sha}, 0 bytes uploaded to cloud).', {
+              sha: shortDigest(effectiveSha),
+            }),
+          )
+        } else {
+          const isJsonl = effectiveFileName.toLowerCase().endsWith('.jsonl')
+          const localJob = await queueLocalPrivateTraining(
+            engineUrl,
+            {
+              name: createName.trim(),
+              description: createDescription.trim(),
+              domain: createDomain.trim(),
+              quantization: createQuant,
+              base_model: createBaseModel.trim() || 'zen7',
+              dataset_name: effectiveFileName,
+              dataset_sha256: effectiveSha,
+              dataset_bytes: effectiveBytes.byteLength,
+              dataset_format: isJsonl ? 'jsonl' : 'documents',
+              sanitization_sha256: sanitizationResult?.sanitizationSha256,
+            },
+            { adminToken: adminToken || undefined },
+          )
+          setLocalPrivateReceipt(localJob)
+          setActionNotice(
+            t('Private local-only training staged on {url} (0 bytes uploaded to cloud).', {
+              url: localJob.engine_url,
+            }),
+          )
+        }
+        return
+      }
+
+      // Non-private tiers: Org Encrypted, Public Commons, or Sell / Resell / Metered ($AI on Market.sol)
+      const sanitizationSha = sanitizationResult?.sanitizationSha256
+      let pricingMode: MemoryPricingMode = 'free'
+      let pricePerCallAi: number | null = null
+      let licensePriceAi: number | null = null
+      let buyoutPriceAi: number | null = null
+      let resaleRoyaltyBps: number | undefined
+      let encryptionEnvelope: MemoryEncryptionEnvelope = 'none'
+      let blindMeteredServing: boolean | undefined
+
+      if (createVisibility === 'org') {
+        pricingMode = 'free'
+        encryptionEnvelope = 'iam-pq-wrap'
+      } else if (createVisibility === 'public') {
+        pricingMode = 'free'
+        encryptionEnvelope = 'none'
+      } else if (createVisibility === 'market') {
+        const royaltyNum = Number(createResaleRoyaltyPct.trim())
+        resaleRoyaltyBps = resaleRoyaltyPctToBps(royaltyNum)
+        const parsedCall = Number(createPricePerCallAi.trim())
+        const parsedLicense = Number(createLicensePriceAi.trim())
+        const parsedBuyout = Number(createBuyoutPriceAi.trim())
+        pricePerCallAi = Number.isFinite(parsedCall) && parsedCall >= 0 ? parsedCall : null
+        licensePriceAi = Number.isFinite(parsedLicense) && parsedLicense >= 0 ? parsedLicense : null
+        buyoutPriceAi = Number.isFinite(parsedBuyout) && parsedBuyout >= 0 ? parsedBuyout : null
+        pricingMode = pricePerCallAi && pricePerCallAi > 0 ? 'metered' : 'license'
+        blindMeteredServing = createBlindMeteredServing
+        encryptionEnvelope = createBlindMeteredServing ? 'poai-enclave' : 'none'
+      }
 
       if (createMode === 'publish') {
-        const check = validateHmemHeader(selectedFileBytes)
+        const check = validateHmemHeader(effectiveBytes)
         setSelectedHmemCheck(check)
         if (!check.valid) {
           throw new Error(check.error ?? 'Fail-closed: invalid .hmem header')
@@ -556,43 +798,61 @@ export function MemoryStudio({
           domain: createDomain.trim(),
           quantization: createQuant,
           spdx_license: createLicense,
-          pricing_mode: createPricing,
-          price_per_call_usd: Number.isFinite(pricePerCall ?? NaN) ? pricePerCall : null,
-          license_price_usd: Number.isFinite(licensePrice ?? NaN) ? licensePrice : null,
+          visibility: createVisibility,
+          sanitization_sha256: sanitizationSha,
+          encryption_envelope: encryptionEnvelope,
+          pricing_mode: pricingMode,
+          price_per_call_usd: null,
+          license_price_usd: null,
+          price_per_call_ai: pricePerCallAi,
+          license_price_ai: licensePriceAi,
+          buyout_price_ai: buyoutPriceAi,
+          resale_royalty_bps: resaleRoyaltyBps,
+          blind_metered_serving: blindMeteredServing,
           base_model: createBaseModel.trim() || 'zen7',
-          content_sha256: selectedFileSha256,
-          hmem_bytes: selectedFileBytes,
-          filename: selectedFileName,
+          content_sha256: effectiveSha,
+          hmem_bytes: effectiveBytes,
+          filename: effectiveFileName,
         })
         setPublishedBank(published)
         setActionNotice(
-          t('Published .hmem bank {id} (sha256 {sha}).', {
+          t('Published .hmem bank {id} ({vis} · sanitization {sha}).', {
             id: published.bank_id,
-            sha: shortDigest(published.content_sha256 || selectedFileSha256),
+            vis: createVisibility,
+            sha: shortDigest(sanitizationSha ?? effectiveSha),
           }),
         )
         void refreshCloud()
       } else {
-        const isJsonl = selectedFileName.toLowerCase().endsWith('.jsonl')
+        const isJsonl = effectiveFileName.toLowerCase().endsWith('.jsonl')
         const job = await queueBankTraining({
           name: createName.trim(),
           description: createDescription.trim(),
           domain: createDomain.trim(),
           quantization: createQuant,
           spdx_license: createLicense,
-          pricing_mode: createPricing,
-          price_per_call_usd: Number.isFinite(pricePerCall ?? NaN) ? pricePerCall : null,
-          license_price_usd: Number.isFinite(licensePrice ?? NaN) ? licensePrice : null,
-          dataset_name: selectedFileName,
-          dataset_sha256: selectedFileSha256,
-          dataset_bytes: selectedFileBytes.byteLength,
+          visibility: createVisibility,
+          sanitization_sha256: sanitizationSha,
+          encryption_envelope: encryptionEnvelope,
+          pricing_mode: pricingMode,
+          price_per_call_usd: null,
+          license_price_usd: null,
+          price_per_call_ai: pricePerCallAi,
+          license_price_ai: licensePriceAi,
+          buyout_price_ai: buyoutPriceAi,
+          resale_royalty_bps: resaleRoyaltyBps,
+          blind_metered_serving: blindMeteredServing,
+          dataset_name: effectiveFileName,
+          dataset_sha256: effectiveSha,
+          dataset_bytes: effectiveBytes.byteLength,
           dataset_format: isJsonl ? 'jsonl' : 'documents',
           base_model: createBaseModel.trim() || 'zen7',
         })
         setQueuedJob(job)
         setActionNotice(
-          t('Queued hanzo memory train on gpu-jobs ({id}, status: {status}).', {
+          t('Queued hanzo memory train on gpu-jobs ({id}, visibility: {vis}, status: {status}).', {
             id: job.id || job.workflow_id || 'submitted',
+            vis: createVisibility,
             status: job.status,
           }),
         )
@@ -1413,7 +1673,7 @@ export function MemoryStudio({
 
       {/* ── TAB 3: CREATE & TRAIN ───────────────────────────────────────────── */}
       {activeTab === 'create' ? (
-        <YStack data-slot="memory-panel-create" gap="$4" maxW={860}>
+        <YStack data-slot="memory-panel-create" gap="$4" maxW={900}>
           {/* Mode Switcher */}
           <XStack items="center" gap="$2" flexWrap="wrap">
             <Button
@@ -1423,7 +1683,9 @@ export function MemoryStudio({
               onClick={() => setCreateMode('train')}
             >
               <Cpu size={13} aria-hidden />
-              {t('Compile via Cloud Queue (gpu-jobs)')}
+              {createVisibility === 'private'
+                ? t('Compile Locally (hanzod :36900)')
+                : t('Compile via Cloud Queue (gpu-jobs)')}
             </Button>
             <Button
               size="sm"
@@ -1432,7 +1694,9 @@ export function MemoryStudio({
               onClick={() => setCreateMode('publish')}
             >
               <Upload size={13} aria-hidden />
-              {t('Publish Existing .hmem')}
+              {createVisibility === 'private'
+                ? t('Verify Local .hmem')
+                : t('Publish Existing .hmem')}
             </Button>
           </XStack>
 
@@ -1442,14 +1706,101 @@ export function MemoryStudio({
             borderWidth={1}
             borderColor="$edge"
             bg="var(--card)"
-            gap="$3.5"
+            gap="$4"
           >
-            {/* File Upload + Web Crypto SHA-256 + Fail-Closed .hmem Validation */}
+            {/* 1. 4-Tier Privacy & Commerce Mode Selector */}
+            <YStack data-slot="memory-visibility-selector" gap="$2">
+              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+                <Text fontSize="$2" fontWeight="600" color="$ink">
+                  {t('1. Privacy Tier & Commerce Mode')}
+                </Text>
+                <Badge
+                  label={
+                    createVisibility === 'private'
+                      ? '0 bytes uploaded · Local hanzod :36900'
+                      : createVisibility === 'org'
+                        ? 'Hanzo IAM / PQ key wrap'
+                        : createVisibility === 'public'
+                          ? 'Open Standard · sanitization_sha256 required'
+                          : '$AI on Market.sol · 0–10% resale royalty'
+                  }
+                  strong={createVisibility === 'private' || createVisibility === 'market'}
+                />
+              </XStack>
+
+              <XStack gap="$2.5" flexWrap="wrap">
+                {MEMORY_VISIBILITY_MODES.map((mode) => {
+                  const active = createVisibility === mode
+                  const meta =
+                    mode === 'private'
+                      ? {
+                          title: t('Private (Local Only)'),
+                          desc: t('Stays strictly on local Hanzo Desktop (hanzod :36900). Zero cloud upload.'),
+                          icon: <Lock size={14} aria-hidden />,
+                          tag: 'local-only',
+                        }
+                      : mode === 'org'
+                        ? {
+                            title: t('Org Encrypted'),
+                            desc: t('Encrypted envelope scoped to org members via Hanzo IAM / PQ key wrap.'),
+                            icon: <Building2 size={14} aria-hidden />,
+                            tag: 'iam-pq-wrap',
+                          }
+                        : mode === 'public'
+                          ? {
+                              title: t('Public Commons'),
+                              desc: t('Free open standard (Apache-2.0 / CC-BY-4.0) with verified sanitization_sha256.'),
+                              icon: <Globe size={14} aria-hidden />,
+                              tag: 'commons',
+                            }
+                          : {
+                              title: t('Sell / Resell / Metered ($AI on Market.sol)'),
+                              desc: t('Native $AI per-call, transferable license, 1-of-1 buyout, 0–10% creator resale royalty & PoAI enclave.'),
+                              icon: <Coins size={14} aria-hidden />,
+                              tag: 'Market.sol',
+                            }
+                  return (
+                    <YStack
+                      key={mode}
+                      render="button"
+                      data-slot={`create-visibility-${mode}`}
+                      aria-pressed={active}
+                      onClick={() => handleSelectVisibility(mode)}
+                      flex={1}
+                      minW={220}
+                      p="$3"
+                      rounded="$3"
+                      borderWidth={1}
+                      borderColor={active ? '$ink' : '$edge'}
+                      bg={active ? '$raised' : 'transparent'}
+                      cursor="pointer"
+                      gap="$1.5"
+                      hoverStyle={{ bg: active ? '$raised' : '$hover' }}
+                    >
+                      <XStack items="center" justify="space-between" gap="$2">
+                        <XStack items="center" gap="$1.5" flex={1} minW={0}>
+                          {meta.icon}
+                          <Text fontSize="$2" fontWeight="600" color="$ink" numberOfLines={1}>
+                            {meta.title}
+                          </Text>
+                        </XStack>
+                        <Badge label={meta.tag} strong={active} />
+                      </XStack>
+                      <Text fontSize="$1" color="$soft" text="left">
+                        {meta.desc}
+                      </Text>
+                    </YStack>
+                  )
+                })}
+              </XStack>
+            </YStack>
+
+            {/* 2. File Upload + Web Crypto SHA-256 + Fail-Closed .hmem Validation */}
             <YStack gap="$2">
               <Text fontSize="$2" fontWeight="600" color="$ink">
                 {createMode === 'publish'
-                  ? t('1. Select .hmem Artifact (fail-closed header validation + SHA-256)')
-                  : t('1. Select Training Dataset (JSONL or Documents — hashed locally via Web Crypto)')}
+                  ? t('2. Select .hmem Artifact (fail-closed header validation + SHA-256)')
+                  : t('2. Select Training Dataset (JSONL or Documents — hashed locally via Web Crypto)')}
               </Text>
               <XStack items="center" gap="$2" flexWrap="wrap">
                 <input
@@ -1476,7 +1827,7 @@ export function MemoryStudio({
                   </Text>
                 ) : (
                   <Text fontSize="$2" color="$quiet">
-                    {t('No file selected yet')}
+                    {t('No file selected yet (or paste corpus text below)')}
                   </Text>
                 )}
               </XStack>
@@ -1495,7 +1846,9 @@ export function MemoryStudio({
                 >
                   <Lock size={12} aria-hidden />
                   <Text fontSize="$1" fontFamily="$mono" color="$soft">
-                    SHA-256: {selectedFileSha256}
+                    {sanitizedFileSha256
+                      ? `Sanitized SHA-256: ${sanitizedFileSha256}`
+                      : `Local File SHA-256: ${selectedFileSha256}`}
                   </Text>
                 </XStack>
               ) : null}
@@ -1526,7 +1879,225 @@ export function MemoryStudio({
               ) : null}
             </YStack>
 
-            {/* Name & Description */}
+            {/* 3. Live Pre-Flight Local Privacy Sanitizer Panel */}
+            <YStack
+              data-slot="memory-privacy-sanitizer-panel"
+              p="$3.5"
+              rounded="$3"
+              borderWidth={1}
+              borderColor={
+                sanitizationPassed
+                  ? '$ink'
+                  : submitBlockedBySanitizer
+                    ? 'var(--border-strong)'
+                    : '$edge'
+              }
+              bg="$sunken"
+              gap="$3"
+            >
+              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+                <XStack items="center" gap="$2">
+                  {sanitizationPassed ? (
+                    <ShieldCheck size={15} aria-hidden />
+                  ) : (
+                    <ShieldAlert size={15} aria-hidden />
+                  )}
+                  <YStack gap={1}>
+                    <Text fontSize="$2" fontWeight="600" color="$ink">
+                      {t('3. Live Pre-Flight Privacy Sanitizer (100% Local On-Device)')}
+                    </Text>
+                    <Text fontSize="$1" color="$quiet">
+                      {t(
+                        'Redacts secrets, PII, custom terms, and duplicate passages before a single byte leaves this device.',
+                      )}
+                    </Text>
+                  </YStack>
+                </XStack>
+
+                <Badge
+                  slot="sanitizer-gate-status"
+                  label={
+                    sanitizationPassed
+                      ? 'shareSafe=true · Verified'
+                      : requiresSanitization
+                        ? 'Required before Org / Public / Market'
+                        : 'Optional for Private Local'
+                  }
+                  strong={sanitizationPassed}
+                />
+              </XStack>
+
+              <YStack gap="$1">
+                <Text fontSize="$1" color="$soft">
+                  {t('Corpus Text to Audit & Sanitize (auto-loaded from file or paste directly)')}
+                </Text>
+                <Textarea
+                  aria-label={t('Corpus text for local privacy sanitization')}
+                  data-slot="memory-sanitizer-corpus-input"
+                  value={corpusText}
+                  onChangeText={(next) => {
+                    setCorpusText(next)
+                    invalidateSanitization()
+                  }}
+                  rows={4}
+                  placeholder={t(
+                    'Paste JSONL or document text here, or select a file above to scan locally for keys, PEMs, JWTs, SSNs, credit cards, emails, phones, IPv4, and custom terms…',
+                  )}
+                  fontSize="$2"
+                />
+              </YStack>
+
+              <YStack gap="$1">
+                <Text fontSize="$1" color="$soft">
+                  {t('Custom Redaction Terms (comma or newline separated — company, client, or patient names)')}
+                </Text>
+                <Input
+                  aria-label={t('Custom redaction terms')}
+                  data-slot="memory-sanitizer-custom-terms"
+                  value={customTermsInput}
+                  onChangeText={(next) => {
+                    setCustomTermsInput(next)
+                    invalidateSanitization()
+                  }}
+                  placeholder={t('Acme Corp, Jane Doe, Project Apollo, Patient-402')}
+                  fontSize="$2"
+                />
+              </YStack>
+
+              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+                <XStack items="center" gap="$1.5" flexWrap="wrap">
+                  {(
+                    [
+                      {
+                        key: 'secrets',
+                        label: t('Redact Secrets'),
+                        on: redactSecrets,
+                        toggle: () => {
+                          setRedactSecrets((v) => !v)
+                          invalidateSanitization()
+                        },
+                      },
+                      {
+                        key: 'pii',
+                        label: t('Redact PII'),
+                        on: redactPii,
+                        toggle: () => {
+                          setRedactPii((v) => !v)
+                          invalidateSanitization()
+                        },
+                      },
+                      {
+                        key: 'dedup',
+                        label: t('Dedup Lines'),
+                        on: dedupLines,
+                        toggle: () => {
+                          setDedupLines((v) => !v)
+                          invalidateSanitization()
+                        },
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <XStack
+                      key={opt.key}
+                      render="button"
+                      data-slot={`sanitizer-toggle-${opt.key}`}
+                      aria-pressed={opt.on}
+                      onClick={opt.toggle}
+                      px="$2.5"
+                      py="$1"
+                      rounded="$2"
+                      borderWidth={1}
+                      borderColor={opt.on ? '$ink' : '$edge'}
+                      bg={opt.on ? '$raised' : 'transparent'}
+                      cursor="pointer"
+                    >
+                      <Text fontSize="$1" fontFamily="$mono" color={opt.on ? '$ink' : '$soft'}>
+                        {opt.on ? `✓ ${opt.label}` : opt.label}
+                      </Text>
+                    </XStack>
+                  ))}
+                </XStack>
+
+                <Button
+                  size="sm"
+                  variant={sanitizationPassed ? 'outline' : 'default'}
+                  data-slot="memory-run-sanitizer"
+                  disabled={sanitizing || hashingFile}
+                  onClick={() => void handleRunSanitizer()}
+                >
+                  {sanitizing ? <Spinner size={14} /> : <Sparkles size={13} aria-hidden />}
+                  {sanitizing ? t('Sanitizing Locally…') : t('Run Local Privacy Sanitizer')}
+                </Button>
+              </XStack>
+
+              {/* Exact Redaction Counts & sanitization_sha256 Badge */}
+              {sanitizationResult ? (
+                <YStack data-slot="memory-sanitizer-results" gap="$2.5">
+                  <XStack gap="$2" flexWrap="wrap">
+                    <StatTile
+                      label={t('Secrets Redacted')}
+                      value={sanitizationResult.counts.secrets}
+                      sub={`${sanitizationResult.verification.remainingSecrets} remaining`}
+                    />
+                    <StatTile
+                      label={t('PII Redacted')}
+                      value={sanitizationResult.counts.pii}
+                      sub={`${sanitizationResult.verification.remainingPii} remaining`}
+                    />
+                    <StatTile
+                      label={t('Custom Terms')}
+                      value={sanitizationResult.counts.custom}
+                      sub={`${sanitizationResult.verification.remainingCustomTerms} remaining`}
+                    />
+                    <StatTile
+                      label={t('Duplicates Removed')}
+                      value={sanitizationResult.counts.duplicates}
+                      sub={`${sanitizationResult.report.outputLines} output lines`}
+                    />
+                  </XStack>
+
+                  <XStack items="center" gap="$2" flexWrap="wrap">
+                    <Badge
+                      slot="memory-sanitization-sha256"
+                      label={`sanitization_sha256: ${shortDigest(sanitizationResult.sanitizationSha256, 20)}`}
+                      strong={sanitizationResult.shareSafe}
+                    />
+                    <Badge
+                      slot="memory-sanitization-audit"
+                      label={
+                        sanitizationResult.shareSafe
+                          ? 'Audit PASS · 0 unredacted secrets/PII'
+                          : `Audit BLOCKED · ${sanitizationResult.verification.remainingSecrets} secrets / ${sanitizationResult.verification.remainingPii} PII remaining`
+                      }
+                      strong={sanitizationResult.shareSafe}
+                    />
+                  </XStack>
+                </YStack>
+              ) : null}
+
+              {submitBlockedBySanitizer ? (
+                <XStack
+                  data-slot="memory-fail-closed-gate"
+                  px="$2.5"
+                  py="$2"
+                  rounded="$2"
+                  borderWidth={1}
+                  borderColor="var(--border-strong)"
+                  bg="$hover"
+                  items="center"
+                  gap="$2"
+                >
+                  <ShieldAlert size={14} aria-hidden />
+                  <Text fontSize="$1" color="$ink" flex={1}>
+                    {t(
+                      'Fail-closed gate active: Org Encrypted, Public Commons, and Sell / Resell submission is disabled until Local Privacy Sanitizer passes with shareSafe=true and 0 unredacted secrets/PII.',
+                    )}
+                  </Text>
+                </XStack>
+              ) : null}
+            </YStack>
+
+            {/* 4. Name, Base Model & Description */}
             <XStack gap="$3" flexWrap="wrap">
               <YStack flex={1} minW={240} gap="$1">
                 <Text fontSize="$1" color="$soft">
@@ -1641,122 +2212,281 @@ export function MemoryStudio({
 
               <YStack gap="$1.5" flex={1} minW={240}>
                 <Text fontSize="$1" color="$soft">
-                  {t('SPDX License')}
+                  {createVisibility === 'public'
+                    ? t('SPDX Open Standard License (Public Commons)')
+                    : t('SPDX License')}
                 </Text>
                 <XStack gap="$1.5" flexWrap="wrap">
-                  {MEMORY_LICENSES.map((lic) => {
-                    const on = createLicense === lic
-                    return (
-                      <XStack
-                        key={lic}
-                        render="button"
-                        data-slot={`create-license-${lic}`}
-                        onClick={() => setCreateLicense(lic)}
-                        px="$2.5"
-                        py="$1"
-                        rounded="$2"
-                        borderWidth={1}
-                        borderColor={on ? '$ink' : '$edge'}
-                        bg={on ? '$raised' : 'transparent'}
-                        cursor="pointer"
-                      >
-                        <Text fontSize="$1" fontFamily="$mono" color={on ? '$ink' : '$soft'}>
-                          {lic}
-                        </Text>
-                      </XStack>
-                    )
-                  })}
+                  {(createVisibility === 'public' ? MEMORY_PUBLIC_LICENSES : MEMORY_LICENSES).map(
+                    (lic) => {
+                      const on = createLicense === lic
+                      return (
+                        <XStack
+                          key={lic}
+                          render="button"
+                          data-slot={`create-license-${lic}`}
+                          onClick={() => setCreateLicense(lic)}
+                          px="$2.5"
+                          py="$1"
+                          rounded="$2"
+                          borderWidth={1}
+                          borderColor={on ? '$ink' : '$edge'}
+                          bg={on ? '$raised' : 'transparent'}
+                          cursor="pointer"
+                        >
+                          <Text fontSize="$1" fontFamily="$mono" color={on ? '$ink' : '$soft'}>
+                            {lic}
+                          </Text>
+                        </XStack>
+                      )
+                    },
+                  )}
                 </XStack>
               </YStack>
             </XStack>
 
-            {/* Pricing & 80/15/5 Revenue Split */}
-            <YStack gap="$2">
-              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-                <Text fontSize="$1" color="$soft">
-                  {t('Pricing & Marketplace Settlement')}
-                </Text>
-                <Badge
-                  label={`Split ${MEMORY_REVENUE_SPLIT.creator}% Creator / ${MEMORY_REVENUE_SPLIT.validator}% Validator / ${MEMORY_REVENUE_SPLIT.protocol}% Protocol`}
-                />
-              </XStack>
-              <XStack gap="$1.5" flexWrap="wrap">
-                {MEMORY_PRICING_MODES.map((mode) => {
-                  const on = createPricing === mode
-                  const label =
-                    mode === 'free'
-                      ? t('Free Public')
-                      : mode === 'metered'
-                        ? t('Metered Per-Call')
-                        : t('Commercial License')
-                  return (
-                    <XStack
-                      key={mode}
-                      render="button"
-                      data-slot={`create-pricing-${mode}`}
-                      onClick={() => setCreatePricing(mode)}
-                      px="$2.5"
-                      py="$1.5"
-                      rounded="$2"
-                      borderWidth={1}
-                      borderColor={on ? '$ink' : '$edge'}
-                      bg={on ? '$raised' : 'transparent'}
-                      cursor="pointer"
-                    >
-                      <Text fontSize="$1" color={on ? '$ink' : '$soft'}>
-                        {label}
-                      </Text>
-                    </XStack>
-                  )
-                })}
-              </XStack>
+            {/* 5. Market.sol $AI Pricing, Secondary Resale Royalty (0-10%) & Blind Metered Serving */}
+            {createVisibility === 'market' ? (
+              <YStack
+                data-slot="memory-market-commerce-panel"
+                p="$3.5"
+                rounded="$3"
+                borderWidth={1}
+                borderColor="$edge"
+                bg="$sunken"
+                gap="$3"
+              >
+                <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+                  <XStack items="center" gap="$1.5">
+                    <Coins size={14} aria-hidden />
+                    <Text fontSize="$2" fontWeight="600" color="$ink">
+                      {t('Market.sol Native $AI Pricing & Secondary Resale Controls')}
+                    </Text>
+                  </XStack>
+                  <Badge
+                    label={`Split ${MEMORY_REVENUE_SPLIT.creator}% Creator / ${MEMORY_REVENUE_SPLIT.validator}% Validator / ${MEMORY_REVENUE_SPLIT.protocol}% Protocol`}
+                  />
+                </XStack>
 
-              {createPricing === 'metered' ? (
-                <YStack maxW={240} gap="$1">
-                  <Text fontSize="$1" color="$quiet">
-                    {t('Price per metered call (USD)')}
-                  </Text>
-                  <Input
-                    aria-label={t('Price per metered call USD')}
-                    value={createPricePerCall}
-                    onChangeText={setCreatePricePerCall}
-                    placeholder="0.0005"
-                    fontSize="$2"
-                  />
+                <XStack gap="$3" flexWrap="wrap">
+                  <YStack flex={1} minW={180} gap="$1">
+                    <Text fontSize="$1" color="$soft">
+                      {t('Per-Call Price ($AI)')}
+                    </Text>
+                    <Input
+                      aria-label={t('Per-call price in $AI')}
+                      data-slot="create-price-per-call-ai"
+                      value={createPricePerCallAi}
+                      onChangeText={setCreatePricePerCallAi}
+                      placeholder="0.005"
+                      fontSize="$2"
+                    />
+                  </YStack>
+
+                  <YStack flex={1} minW={180} gap="$1">
+                    <Text fontSize="$1" color="$soft">
+                      {t('Transferable License ($AI)')}
+                    </Text>
+                    <Input
+                      aria-label={t('Transferable license price in $AI')}
+                      data-slot="create-license-price-ai"
+                      value={createLicensePriceAi}
+                      onChangeText={setCreateLicensePriceAi}
+                      placeholder="49"
+                      fontSize="$2"
+                    />
+                  </YStack>
+
+                  <YStack flex={1} minW={180} gap="$1">
+                    <Text fontSize="$1" color="$soft">
+                      {t('1-of-1 Buyout Price ($AI)')}
+                    </Text>
+                    <Input
+                      aria-label={t('1-of-1 buyout price in $AI')}
+                      data-slot="create-buyout-price-ai"
+                      value={createBuyoutPriceAi}
+                      onChangeText={setCreateBuyoutPriceAi}
+                      placeholder="2500"
+                      fontSize="$2"
+                    />
+                  </YStack>
+                </XStack>
+
+                {/* Secondary Creator Resale Royalty (0-10%) */}
+                <YStack gap="$1.5">
+                  <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+                    <Text fontSize="$1" color="$soft">
+                      {t('Secondary Creator Resale Royalty (0–{max}% on Market.sol transfers)', {
+                        max: String(MAX_RESALE_ROYALTY_PCT),
+                      })}
+                    </Text>
+                    <Badge
+                      slot="create-resale-royalty-badge"
+                      label={
+                        Number.isFinite(Number(createResaleRoyaltyPct)) &&
+                        Number(createResaleRoyaltyPct) >= 0 &&
+                        Number(createResaleRoyaltyPct) <= MAX_RESALE_ROYALTY_PCT
+                          ? `${Number(createResaleRoyaltyPct).toFixed(1)}% (${Math.round(Number(createResaleRoyaltyPct) * 100)} bps)`
+                          : `Invalid (must be 0–${MAX_RESALE_ROYALTY_PCT}%)`
+                      }
+                      strong
+                    />
+                  </XStack>
+
+                  <XStack items="center" gap="$1.5" flexWrap="wrap">
+                    {MEMORY_RESALE_ROYALTY_PRESETS.map((pct) => {
+                      const on = Number(createResaleRoyaltyPct) === pct
+                      return (
+                        <XStack
+                          key={pct}
+                          render="button"
+                          data-slot={`create-royalty-${pct}`}
+                          onClick={() => setCreateResaleRoyaltyPct(String(pct))}
+                          px="$2.5"
+                          py="$1"
+                          rounded="$2"
+                          borderWidth={1}
+                          borderColor={on ? '$ink' : '$edge'}
+                          bg={on ? '$raised' : 'transparent'}
+                          cursor="pointer"
+                        >
+                          <Text fontSize="$1" fontFamily="$mono" color={on ? '$ink' : '$soft'}>
+                            {pct}%
+                          </Text>
+                        </XStack>
+                      )
+                    })}
+                    <Input
+                      aria-label={t('Secondary creator resale royalty percentage')}
+                      data-slot="create-resale-royalty-input"
+                      value={createResaleRoyaltyPct}
+                      onChangeText={setCreateResaleRoyaltyPct}
+                      placeholder="5"
+                      width={88}
+                      fontSize="$2"
+                    />
+                  </XStack>
                 </YStack>
-              ) : createPricing === 'license' ? (
-                <YStack maxW={240} gap="$1">
-                  <Text fontSize="$1" color="$quiet">
-                    {t('One-time commercial license price (USD)')}
-                  </Text>
-                  <Input
-                    aria-label={t('Commercial license price USD')}
-                    value={createLicensePrice}
-                    onChangeText={setCreateLicensePrice}
-                    placeholder="49"
-                    fontSize="$2"
+
+                {/* Blind Metered Serving Toggle */}
+                <XStack
+                  render="button"
+                  data-slot="create-blind-metered-toggle"
+                  aria-pressed={createBlindMeteredServing}
+                  onClick={() => setCreateBlindMeteredServing((v) => !v)}
+                  p="$3"
+                  rounded="$2"
+                  borderWidth={1}
+                  borderColor={createBlindMeteredServing ? '$ink' : '$edge'}
+                  bg={createBlindMeteredServing ? '$raised' : 'transparent'}
+                  cursor="pointer"
+                  items="center"
+                  justify="space-between"
+                  gap="$3"
+                >
+                  <XStack items="center" gap="$2" flex={1} minW={0}>
+                    <EyeOff size={15} aria-hidden />
+                    <YStack gap={1} flex={1} minW={0}>
+                      <Text fontSize="$2" fontWeight="600" color="$ink" text="left">
+                        {t('Blind Metered Serving (PoAI Enclave)')}
+                      </Text>
+                      <Text fontSize="$1" color="$soft" text="left">
+                        {t(
+                          'Keep weights encrypted inside a PoAI enclave — buyers pay per-call in $AI without downloading .hmem weights.',
+                        )}
+                      </Text>
+                    </YStack>
+                  </XStack>
+                  <Badge
+                    label={createBlindMeteredServing ? 'Enabled' : 'Disabled'}
+                    strong={createBlindMeteredServing}
                   />
-                </YStack>
-              ) : null}
-            </YStack>
+                </XStack>
+              </YStack>
+            ) : createVisibility === 'org' ? (
+              <XStack
+                data-slot="memory-org-envelope-note"
+                px="$3"
+                py="$2.5"
+                rounded="$2"
+                borderWidth={1}
+                borderColor="$edge"
+                bg="$sunken"
+                items="center"
+                gap="$2"
+              >
+                <Building2 size={14} aria-hidden />
+                <Text fontSize="$1" color="$soft" flex={1}>
+                  {t(
+                    'Org Encrypted mode wraps this .hmem bank in a Hanzo IAM post-quantum key envelope accessible only to authenticated members of your organization.',
+                  )}
+                </Text>
+              </XStack>
+            ) : null}
 
             <XStack items="center" justify="flex-end" gap="$2" pt="$1">
               <Button
                 size="sm"
                 data-slot="memory-create-submit"
-                disabled={submittingCreate || hashingFile}
+                disabled={submittingCreate || hashingFile || sanitizing || submitBlockedBySanitizer}
                 onClick={() => void handleCreateSubmit()}
               >
                 {submittingCreate
                   ? t('Submitting…')
-                  : createMode === 'publish'
-                    ? t('Publish .hmem Bank')
-                    : t('Queue Compilation on gpu-jobs')}
+                  : createVisibility === 'private'
+                    ? createMode === 'publish'
+                      ? t('Verify Local .hmem (Zero Upload)')
+                      : t('Compile Locally on hanzod :36900')
+                    : createMode === 'publish'
+                      ? createVisibility === 'market'
+                        ? t('List .hmem on Market.sol ($AI)')
+                        : createVisibility === 'org'
+                          ? t('Publish Org Encrypted .hmem')
+                          : t('Publish to Public Commons')
+                      : createVisibility === 'market'
+                        ? t('Queue & List on Market.sol ($AI)')
+                        : t('Queue Compilation on gpu-jobs')}
               </Button>
             </XStack>
           </YStack>
 
           {/* Live Receipt Cards */}
+          {localPrivateReceipt ? (
+            <YStack
+              data-slot="memory-local-private-receipt"
+              p="$3.5"
+              rounded="$3"
+              borderWidth={1}
+              borderColor="$ink"
+              bg="$raised"
+              gap="$1.5"
+            >
+              <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
+                <Text fontSize="$2" fontWeight="600" color="$ink">
+                  {t('Private Local-Only Receipt (0 Bytes Uploaded to Cloud)')}
+                </Text>
+                <Badge label={`local_only · ${localPrivateReceipt.status}`} strong />
+              </XStack>
+              <Text fontSize="$1" fontFamily="$mono" color="$soft">
+                engine={localPrivateReceipt.engine_url} · job={localPrivateReceipt.job_id} · domain={localPrivateReceipt.domain}
+              </Text>
+              <Text fontSize="$1" fontFamily="$mono" color="$quiet">
+                command={localPrivateReceipt.command}
+              </Text>
+              <Text fontSize="$1" fontFamily="$mono" color="$quiet">
+                dataset_sha256={localPrivateReceipt.dataset_sha256}
+                {localPrivateReceipt.sanitization_sha256
+                  ? ` · sanitization_sha256=${localPrivateReceipt.sanitization_sha256}`
+                  : ''}
+              </Text>
+              {localPrivateReceipt.note ? (
+                <Text fontSize="$1" color="$soft">
+                  {localPrivateReceipt.note}
+                </Text>
+              ) : null}
+            </YStack>
+          ) : null}
+
           {queuedJob ? (
             <YStack
               data-slot="memory-queued-job-receipt"
@@ -1772,9 +2502,13 @@ export function MemoryStudio({
               </Text>
               <Text fontSize="$1" fontFamily="$mono" color="$soft">
                 command={queuedJob.command} · namespace={queuedJob.namespace} · id={queuedJob.id} · status={queuedJob.status}
+                {queuedJob.visibility ? ` · visibility=${queuedJob.visibility}` : ''}
               </Text>
               <Text fontSize="$1" fontFamily="$mono" color="$quiet">
                 dataset_sha256={queuedJob.dataset_sha256}
+                {queuedJob.sanitization_sha256
+                  ? ` · sanitization_sha256=${queuedJob.sanitization_sha256}`
+                  : ''}
               </Text>
             </YStack>
           ) : null}

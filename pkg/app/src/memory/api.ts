@@ -50,8 +50,34 @@ export const MEMORY_LICENSES = [
   'proprietary',
 ] as const
 
+export const MEMORY_PUBLIC_LICENSES = ['apache-2.0', 'cc-by-4.0', 'mit', 'cc0-1.0'] as const
+
+export const MEMORY_VISIBILITY_MODES = ['private', 'org', 'public', 'market'] as const
+export type MemoryVisibilityMode = (typeof MEMORY_VISIBILITY_MODES)[number]
+
+export type MemoryEncryptionEnvelope = 'none' | 'iam-pq-wrap' | 'poai-enclave'
+
+export const MAX_RESALE_ROYALTY_PCT = 10
+export const MAX_RESALE_ROYALTY_BPS = 1000
+export const MEMORY_RESALE_ROYALTY_PRESETS = [0, 2.5, 5, 7.5, 10] as const
+
 export const MEMORY_PRICING_MODES = ['free', 'metered', 'license'] as const
 export type MemoryPricingMode = (typeof MEMORY_PRICING_MODES)[number]
+
+/**
+ * Convert a creator secondary resale royalty percentage (`0–10%`) to basis points (`0–1000`).
+ * Throws `MemoryApiError` if out of range or non-finite.
+ */
+export function resaleRoyaltyPctToBps(pct: number): number {
+  if (!Number.isFinite(pct) || pct < 0 || pct > MAX_RESALE_ROYALTY_PCT) {
+    throw new MemoryApiError(
+      `Secondary creator resale royalty must be between 0% and ${MAX_RESALE_ROYALTY_PCT}%`,
+      400,
+      'invalid_resale_royalty',
+    )
+  }
+  return Math.round(pct * 100)
+}
 
 export const MEMORY_REVENUE_SPLIT = {
   creator: 80,
@@ -179,9 +205,17 @@ export interface MemoryBankListing {
   decontam_proof_sha256: string
   qualification_status: string
   spdx_license: string
+  visibility?: MemoryVisibilityMode
+  sanitization_sha256?: string
+  encryption_envelope?: MemoryEncryptionEnvelope
   pricing_mode: MemoryPricingMode | string
   price_per_call_usd: number | null
   license_price_usd: number | null
+  price_per_call_ai?: number | null
+  license_price_ai?: number | null
+  buyout_price_ai?: number | null
+  resale_royalty_bps?: number
+  blind_metered_serving?: boolean
   revenue_split: MemoryBankRevenueSplit
   downloads: number
   calls: number
@@ -216,9 +250,19 @@ export interface PublishBankInput {
   bank_id?: string
   quantization: MemoryQuantization | string
   spdx_license: string
+  visibility?: MemoryVisibilityMode
+  sanitization_sha256?: string
+  encryption_envelope?: MemoryEncryptionEnvelope
   pricing_mode: MemoryPricingMode
   price_per_call_usd?: number | null
   license_price_usd?: number | null
+  price_per_call_ai?: number | null
+  license_price_ai?: number | null
+  buyout_price_ai?: number | null
+  /** Secondary creator resale royalty on Market.sol in basis points (0–1000 = 0–10%). */
+  resale_royalty_bps?: number
+  /** Serve encrypted in PoAI enclave so buyers pay per-call without downloading weights. */
+  blind_metered_serving?: boolean
   base_model?: string
   decontam_proof_sha256?: string
   content_sha256?: string
@@ -281,9 +325,19 @@ export interface QueueBankTrainingInput {
   namespace?: string
   quantization: MemoryQuantization | string
   spdx_license: string
+  visibility?: MemoryVisibilityMode
+  sanitization_sha256?: string
+  encryption_envelope?: MemoryEncryptionEnvelope
   pricing_mode: MemoryPricingMode
   price_per_call_usd?: number | null
   license_price_usd?: number | null
+  price_per_call_ai?: number | null
+  license_price_ai?: number | null
+  buyout_price_ai?: number | null
+  /** Secondary creator resale royalty on Market.sol in basis points (0–1000 = 0–10%). */
+  resale_royalty_bps?: number
+  /** Serve encrypted in PoAI enclave so buyers pay per-call without downloading weights. */
+  blind_metered_serving?: boolean
   dataset_name: string
   dataset_sha256: string
   dataset_bytes: number
@@ -302,7 +356,35 @@ export interface QueuedMemoryTrainingJob {
   command: string
   domain: string
   dataset_sha256: string
+  visibility?: MemoryVisibilityMode
+  sanitization_sha256?: string
   created_at?: string
+}
+
+export interface LocalPrivateTrainingInput {
+  name: string
+  domain: string
+  description?: string
+  quantization: MemoryQuantization | string
+  base_model?: string
+  dataset_name: string
+  dataset_sha256: string
+  dataset_bytes: number
+  dataset_format?: 'jsonl' | 'documents' | string
+  sanitization_sha256?: string
+}
+
+export interface LocalPrivateTrainingResult {
+  ok: boolean
+  local_only: true
+  engine_url: string
+  job_id: string
+  status: string
+  command: string
+  domain: string
+  dataset_sha256: string
+  sanitization_sha256?: string
+  note?: string
 }
 
 export interface MountedLocalBank {
@@ -827,9 +909,24 @@ export function normalizeBankListing(raw: unknown): MemoryBankListing {
     decontam_proof_sha256: asStr(r.decontam_proof_sha256 || r.decontam_sha256),
     qualification_status: asStr(r.qualification_status || r.status, 'pending').toLowerCase(),
     spdx_license: asStr(r.spdx_license || r.license, 'apache-2.0'),
+    visibility: (MEMORY_VISIBILITY_MODES as readonly string[]).includes(asStr(r.visibility).toLowerCase())
+      ? (asStr(r.visibility).toLowerCase() as MemoryVisibilityMode)
+      : undefined,
+    sanitization_sha256: asStr(r.sanitization_sha256) || undefined,
+    encryption_envelope: (['none', 'iam-pq-wrap', 'poai-enclave'] as const).includes(
+      asStr(r.encryption_envelope) as MemoryEncryptionEnvelope,
+    )
+      ? (asStr(r.encryption_envelope) as MemoryEncryptionEnvelope)
+      : undefined,
     pricing_mode: pricingRaw,
     price_per_call_usd: asOptNum(r.price_per_call_usd ?? r.metered_price_usd),
     license_price_usd: asOptNum(r.license_price_usd),
+    price_per_call_ai: asOptNum(r.price_per_call_ai),
+    license_price_ai: asOptNum(r.license_price_ai),
+    buyout_price_ai: asOptNum(r.buyout_price_ai),
+    resale_royalty_bps: asOptNum(r.resale_royalty_bps) ?? undefined,
+    blind_metered_serving:
+      typeof r.blind_metered_serving === 'boolean' ? r.blind_metered_serving : undefined,
     revenue_split: normalizeRevenueSplit(r.revenue_split),
     downloads: asNum(r.downloads, 0),
     calls: asNum(r.calls ?? r.metered_calls, 0),
@@ -924,6 +1021,26 @@ export async function publishBank(
   input: PublishBankInput,
   ctx: MemoryRequestContext = {},
 ): Promise<MemoryBankListing> {
+  if (input.visibility === 'private') {
+    throw new MemoryApiError(
+      'Private (Local Only) memory banks stay on local hanzod (:36900) and cannot be uploaded to cloud',
+      400,
+      'private_local_only',
+    )
+  }
+  if (
+    input.resale_royalty_bps !== undefined &&
+    (!Number.isInteger(input.resale_royalty_bps) ||
+      input.resale_royalty_bps < 0 ||
+      input.resale_royalty_bps > MAX_RESALE_ROYALTY_BPS)
+  ) {
+    throw new MemoryApiError(
+      `Secondary creator resale royalty must be between 0 and ${MAX_RESALE_ROYALTY_BPS} bps (0–${MAX_RESALE_ROYALTY_PCT}%)`,
+      400,
+      'invalid_resale_royalty',
+    )
+  }
+
   let contentSha = input.content_sha256?.trim() ?? ''
   let hmemBase64: string | undefined
   let parsedMeta: HmemParsedMetadata | undefined
@@ -948,9 +1065,17 @@ export async function publishBank(
     bank_id: input.bank_id?.trim() || parsedMeta?.bank_id || undefined,
     quantization: (input.quantization || parsedMeta?.quant || 'int4').toLowerCase(),
     spdx_license: input.spdx_license.trim(),
+    visibility: input.visibility,
+    sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+    encryption_envelope: input.encryption_envelope,
     pricing_mode: input.pricing_mode,
     price_per_call_usd: input.pricing_mode === 'metered' ? (input.price_per_call_usd ?? 0) : null,
     license_price_usd: input.pricing_mode === 'license' ? (input.license_price_usd ?? 0) : null,
+    price_per_call_ai: input.price_per_call_ai ?? undefined,
+    license_price_ai: input.license_price_ai ?? undefined,
+    buyout_price_ai: input.buyout_price_ai ?? undefined,
+    resale_royalty_bps: input.resale_royalty_bps,
+    blind_metered_serving: input.blind_metered_serving,
     revenue_split: MEMORY_REVENUE_SPLIT,
     base_model: input.base_model?.trim() || 'zen7',
     decontam_proof_sha256: input.decontam_proof_sha256?.trim() || undefined,
@@ -1101,6 +1226,25 @@ export async function queueBankTraining(
   input: QueueBankTrainingInput,
   ctx: MemoryRequestContext = {},
 ): Promise<QueuedMemoryTrainingJob> {
+  if (input.visibility === 'private') {
+    throw new MemoryApiError(
+      'Private (Local Only) training must stay on local hanzod (:36900) and never upload to cloud gpu-jobs',
+      400,
+      'private_local_only',
+    )
+  }
+  if (
+    input.resale_royalty_bps !== undefined &&
+    (!Number.isInteger(input.resale_royalty_bps) ||
+      input.resale_royalty_bps < 0 ||
+      input.resale_royalty_bps > MAX_RESALE_ROYALTY_BPS)
+  ) {
+    throw new MemoryApiError(
+      `Secondary creator resale royalty must be between 0 and ${MAX_RESALE_ROYALTY_BPS} bps (0–${MAX_RESALE_ROYALTY_PCT}%)`,
+      400,
+      'invalid_resale_royalty',
+    )
+  }
   if (!input.domain.trim()) {
     throw new MemoryApiError('Domain slug is required to queue memory bank training', 400, 'invalid_domain')
   }
@@ -1120,9 +1264,17 @@ export async function queueBankTraining(
       namespace: input.namespace?.trim() || 'public',
       quantization: input.quantization.toLowerCase(),
       spdx_license: input.spdx_license.trim(),
+      visibility: input.visibility,
+      sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+      encryption_envelope: input.encryption_envelope,
       pricing_mode: input.pricing_mode,
       price_per_call_usd: input.pricing_mode === 'metered' ? (input.price_per_call_usd ?? 0) : null,
       license_price_usd: input.pricing_mode === 'license' ? (input.license_price_usd ?? 0) : null,
+      price_per_call_ai: input.price_per_call_ai ?? undefined,
+      license_price_ai: input.license_price_ai ?? undefined,
+      buyout_price_ai: input.buyout_price_ai ?? undefined,
+      resale_royalty_bps: input.resale_royalty_bps,
+      blind_metered_serving: input.blind_metered_serving,
       revenue_split: MEMORY_REVENUE_SPLIT,
       dataset_name: input.dataset_name.trim(),
       dataset_sha256: input.dataset_sha256.trim(),
@@ -1150,7 +1302,100 @@ export async function queueBankTraining(
     command: 'hanzo memory train',
     domain: input.domain.trim(),
     dataset_sha256: input.dataset_sha256.trim(),
+    visibility: input.visibility,
+    sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
     created_at: asStr(r.created_at) || undefined,
+  }
+}
+
+/**
+ * Queue 100% local private `.hmem` compilation on local Hanzo Desktop (`hanzod :36900`).
+ * Never contacts cloud APIs; if the local daemon is offline or has not enabled `/v1/memory/train`,
+ * returns a local-only receipt with the exact local CLI invocation and zero cloud upload.
+ */
+export async function queueLocalPrivateTraining(
+  engineUrl: string,
+  input: LocalPrivateTrainingInput,
+  opts: LocalMemoryOptions = {},
+): Promise<LocalPrivateTrainingResult> {
+  const base = trimSlash(engineUrl)
+  const domain = input.domain.trim()
+  const datasetSha = input.dataset_sha256.trim()
+  if (!domain) {
+    throw new MemoryApiError('Domain slug is required for local private compilation', 400, 'invalid_domain')
+  }
+  if (!datasetSha) {
+    throw new MemoryApiError('Dataset SHA-256 is required for local private compilation', 400, 'missing_sha256')
+  }
+
+  const cliCmd = `hanzo memory train --local --private --domain ${domain} --quant ${input.quantization.toLowerCase()} --base-model ${input.base_model?.trim() || 'zen7'} --input "${input.dataset_name.trim()}"`
+
+  try {
+    const res = await fetchWithTimeout(
+      `${base}/v1/memory/train`,
+      {
+        method: 'POST',
+        cache: 'no-store',
+        headers: localHeaders(opts, true),
+        body: JSON.stringify({
+          visibility: 'private',
+          local_only: true,
+          name: input.name.trim(),
+          domain,
+          description: input.description?.trim() ?? '',
+          quantization: input.quantization.toLowerCase(),
+          base_model: input.base_model?.trim() || 'zen7',
+          dataset_name: input.dataset_name.trim(),
+          dataset_sha256: datasetSha,
+          dataset_bytes: input.dataset_bytes,
+          dataset_format: input.dataset_format ?? 'jsonl',
+          sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+        }),
+        signal: opts.signal,
+      },
+      opts.fetchImpl,
+      opts.timeoutMs ?? 5000,
+    )
+    if (res.ok) {
+      const text = await res.text()
+      const r = text ? asObj(JSON.parse(text)) : {}
+      return {
+        ok: true,
+        local_only: true,
+        engine_url: base,
+        job_id: asStr(r.id || r.job_id, `local-${datasetSha.slice(0, 12)}`),
+        status: asStr(r.status, 'queued_local'),
+        command: cliCmd,
+        domain,
+        dataset_sha256: datasetSha,
+        sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+      }
+    }
+    return {
+      ok: true,
+      local_only: true,
+      engine_url: base,
+      job_id: `local-${datasetSha.slice(0, 12)}`,
+      status: 'staged_local_only',
+      command: cliCmd,
+      domain,
+      dataset_sha256: datasetSha,
+      sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+      note: `Local hanzod at ${base} returned HTTP ${res.status}; kept 100% local (0 bytes uploaded). Run the local command in Hanzo Desktop.`,
+    }
+  } catch {
+    return {
+      ok: true,
+      local_only: true,
+      engine_url: base,
+      job_id: `local-${datasetSha.slice(0, 12)}`,
+      status: 'staged_local_only',
+      command: cliCmd,
+      domain,
+      dataset_sha256: datasetSha,
+      sanitization_sha256: input.sanitization_sha256?.trim() || undefined,
+      note: `Local hanzod at ${base} is offline; kept 100% local (0 bytes uploaded). Start Hanzo Desktop or run the local command.`,
+    }
   }
 }
 
