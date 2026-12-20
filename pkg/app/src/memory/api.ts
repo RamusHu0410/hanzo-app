@@ -85,7 +85,7 @@ export const MEMORY_REVENUE_SPLIT = {
   protocol: 5,
 } as const
 
-export const MEMORY_TABS = ['discover', 'mounted', 'create', 'test'] as const
+export const MEMORY_TABS = ['discover', 'mounted', 'create', 'test', 'research'] as const
 export type MemoryTab = (typeof MEMORY_TABS)[number]
 
 export const MEMORY_TAB_LABELS: Record<MemoryTab, string> = {
@@ -93,6 +93,7 @@ export const MEMORY_TAB_LABELS: Record<MemoryTab, string> = {
   mounted: 'Mounted (Local & Cloud)',
   create: 'Create & Train',
   test: 'Test & Mastery',
+  research: 'Open Research',
 }
 
 export function parseMemoryTab(pathname: string, search = ''): MemoryTab {

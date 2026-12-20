@@ -95,6 +95,7 @@ import {
   sanitizeCorpusText,
   type SanitizeCorpusResult,
 } from './sanitizer'
+import { ResearchCurvePanel } from './ResearchCurvePanel'
 
 const OFFLINE_LOCAL_STATUS = (engineUrl: string): LocalMemoryBanksStatus => ({
   online: false,
@@ -2846,6 +2847,13 @@ export function MemoryStudio({
             </YStack>
           ) : null}
         </YStack>
+      ) : null}
+
+      {activeTab === 'research' ? (
+        <ResearchCurvePanel
+          engineUrl={engineUrl}
+          localOverlayRev={localStatus.online ? localStatus.overlay_rev : null}
+        />
       ) : null}
     </YStack>
   )

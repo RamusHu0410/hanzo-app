@@ -1,0 +1,395 @@
+/**
+ * Open Network Research & 6-Checkpoint SOTA Improvement Curve domain module.
+ * Pure Node/Web/Desktop-safe TS: zero UI imports, zero hardcoded metrics, zero polling timers.
+ */
+
+import { DEFAULT_LOCAL_MEMORY_ENGINE_URL, GPU_JOBS_NAMESPACE } from './api'
+
+export const QWEN4_PINNED_REVISION = 'c93e56b88723044caa5fb44d752795e41f7a0cc8'
+export const QWEN4_PINNED_REF = `Qwen/Qwen4-35B-A3B@${QWEN4_PINNED_REVISION}`
+
+export const RESEARCH_CURVE_CHECKPOINTS = [
+  { id: 'qwen4-35b', label: 'Qwen4 35B', shortLabel: 'Qwen4', order: 0, pinnedRef: QWEN4_PINNED_REF },
+  { id: 'zen7-current', label: 'Zen 7 current', shortLabel: 'Zen 7', order: 1, pinnedRef: null },
+  { id: 'zen7-10k', label: 'Zen 7 + 10K', shortLabel: '+10K', order: 2, pinnedRef: null },
+  { id: 'zen7-100k', label: 'Zen 7 + 100K', shortLabel: '+100K', order: 3, pinnedRef: null },
+  { id: 'zen7-1m', label: 'Zen 7 + 1M', shortLabel: '+1M', order: 4, pinnedRef: null },
+  { id: 'zen8-adaptive', label: 'Zen 8 adaptive', shortLabel: 'Zen 8', order: 5, pinnedRef: null },
+] as const
+
+export type CurveCheckpointId = (typeof RESEARCH_CURVE_CHECKPOINTS)[number]['id']
+
+export const RESEARCH_CURVE_SUITES = [
+  { id: 'aime2025', label: 'AIME 2025', shortLabel: 'AIME 25' },
+  { id: 'ifbench', label: 'IFBench', shortLabel: 'IFBench' },
+  { id: 'gpqa-diamond', label: 'GPQA Diamond', shortLabel: 'GPQA-D' },
+  { id: 'oss40', label: 'OSS-40 Replication', shortLabel: 'OSS-40' },
+] as const
+
+export type CurveSuiteId = (typeof RESEARCH_CURVE_SUITES)[number]['id']
+
+export interface WilsonInterval { lo: number; hi: number; center: number; k: number; n: number }
+export interface ScienceRunMeasure { category?: string; metric: string; value: number; lo?: number | null; hi?: number | null; n?: number | null; of?: number | null }
+export interface ScienceRunInput {
+  id?: string; run_id?: string; benchmark?: string; suite?: string; task?: string; dataset?: string
+  checkpoint?: string; checkpoint_id?: string; system?: string; model?: string; model_id?: string; candidate?: string; arm?: string
+  base_model_ref?: string; base_model_sha256?: string; checkpoint_sha256?: string; model_sha256?: string; weights_sha256?: string
+  revision?: string; status?: string; retracted?: boolean; canonical?: boolean; historical?: boolean
+  verified?: boolean; identity_verified?: boolean; checkpoint_verified?: boolean
+  gateway_alias?: boolean; via_gateway?: boolean; is_gateway_alias?: boolean; serving_mode?: string; served_via?: string; endpoint?: string; base_url?: string
+  accuracy?: number | null; pass_rate?: number | null; score?: number | null; correct?: number | null; passed?: number | null; total?: number | null; questions?: number | null
+  ci_lo?: number | null; ci_hi?: number | null; mcnemar_p?: number | null; p_value?: number | null; discordant_b?: number | null; discordant_c?: number | null
+  ttft_p50_ms?: number | null; p50_ttft_ms?: number | null; throughput_tok_s?: number | null; tok_per_s?: number | null; tokens_per_second?: number | null
+  wall_time_ms?: number | null; duration_ms?: number | null; wall_time_s?: number | null; when?: string; ended?: string; recorded_at?: string; notes?: string
+  tags?: string[]; measures?: ScienceRunMeasure[]; identity?: Record<string, unknown>; provenance?: Record<string, unknown>; meta?: Record<string, unknown>; [key: string]: unknown
+}
+export interface SuiteMetricCell {
+  suiteId: CurveSuiteId; status: 'measured' | 'PENDING'; runId: string | null
+  accuracy: number | null; correct: number | null; total: number | null
+  wilson95: WilsonInterval | null; mcnemarP: number | null; discordantB: number | null; discordantC: number | null
+  ttftP50Ms: number | null; throughputTokS: number | null; wallTimeMs: number | null
+  baseModelSha256: string | null; recordedAt: string | null
+}
+export interface CurveCheckpointRow {
+  id: CurveCheckpointId; label: string; shortLabel: string; order: number; pinnedRef: string | null
+  status: 'measured' | 'partial' | 'PENDING'; measuredSuites: number; totalSuites: number
+  accuracy: number | null; wilson95: WilsonInterval | null; mcnemarP: number | null
+  ttftP50Ms: number | null; throughputTokS: number | null; wallTimeMs: number | null
+  baseModelSha256: string | null; suites: Record<CurveSuiteId, SuiteMetricCell>
+}
+export interface PromotionGateState {
+  fromCheckpoint: 'zen7-10k'; toCheckpoint: 'zen7-100k'; baselineCheckpoint: 'zen7-current'
+  status: 'ready' | 'locked'; matchedSuites: number; requiredSuites: number
+  deltaAccuracy: number | null; mcnemarP: number | null; reasons: string[]
+}
+export interface CurveExclusionCounts { retracted: number; gatewayAlias: number; unverified: number; unmatched: number }
+export interface ResearchCurveSnapshot {
+  checkpoints: CurveCheckpointRow[]; measuredCheckpointCount: number
+  verifiedRunCount: number; excludedCount: number; excluded: CurveExclusionCounts
+  promotionGate: PromotionGateState
+}
+export interface WorkflowStreamEvent {
+  event: string; id: string | null; kind: string; namespace: string
+  activityId: string; runId: string; timestamp: string; summary: string; raw: unknown
+}
+export interface LocalEngineIdentity {
+  online: boolean; engineUrl: string; modelId: string | null; baseModelSha256: string | null
+  weightsSha256: string | null; tokenizerSha256: string | null; quantization: string | null
+  engineBuild: string | null; overlayRev: number | null; mvccRev: number | null; error: string | null
+}
+export type OpenResearchAction = 'resume_rung1_10k' | 'run_matched_4suite_bench'
+export interface OpenResearchDispatchResult {
+  ok: boolean; action: OpenResearchAction; namespace: string
+  activityId: string | null; runId: string | null; status: string; error: string | null
+}
+export interface SseFrame { event: string; id: string | null; data: string }
+
+const GATEWAY_ALIAS_RE = /api\.hanzo\.ai|gateway[-_]?alias|alias[-_]?fallback|openrouter|model[-_]?alias/i
+const WILSON_Z = 1.959963984540054
+
+const asRec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+const asStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+const asNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const normRate = (v: number | null, pct = false): number | null =>
+  v === null || v < 0 ? null : pct || (v > 1 && v <= 100) ? Math.min(1, v / 100) : v <= 1 ? v : null
+const findMeasure = (ms: readonly ScienceRunMeasure[] | undefined, re: RegExp) =>
+  Array.isArray(ms) ? ms.find((m) => typeof m?.metric === 'string' && re.test(m.metric) && Number.isFinite(m.value)) ?? null : null
+const meanOrNull = (xs: Array<number | null>): number | null => {
+  const valid = xs.filter((v): v is number => v !== null && Number.isFinite(v))
+  return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null
+}
+const iamHeaders = (token: string | null, orgId: string | null | undefined, extra: Record<string, string>) => ({
+  ...extra, ...(token?.trim() ? { Authorization: `Bearer ${token.trim()}` } : {}), ...(orgId?.trim() ? { 'X-Org-Id': orgId.trim() } : {}),
+})
+
+export function wilson95(correct: number, total: number): WilsonInterval | null {
+  if (!Number.isFinite(correct) || !Number.isFinite(total) || total <= 0 || correct < 0 || correct > total) return null
+  const p = correct / total, z2 = WILSON_Z * WILSON_Z, denom = 1 + z2 / total
+  const center = (p + z2 / (2 * total)) / denom
+  const half = (WILSON_Z * Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total))) / denom
+  return { lo: Math.max(0, center - half), hi: Math.min(1, center + half), center, k: correct, n: total }
+}
+
+function logFact(n: number): number { let s = 0; for (let i = 2; i <= n; i++) s += Math.log(i); return s }
+
+/** Exact two-sided McNemar binomial p-value for discordant pairs (b, c). */
+export function exactMcNemarP(b: number, c: number): number | null {
+  if (!Number.isInteger(b) || !Number.isInteger(c) || b < 0 || c < 0) return null
+  const n = b + c
+  if (n === 0) return 1
+  const k = Math.min(b, c), base = logFact(n) + n * Math.log(0.5)
+  let tail = 0
+  for (let i = 0; i <= k; i++) tail += Math.exp(base - logFact(i) - logFact(n - i))
+  return Math.min(1, 2 * tail)
+}
+
+function extractDigest(run: ScienceRunInput): string | null {
+  const idObj = asRec(run.identity), prov = asRec(run.provenance), meta = asRec(run.meta)
+  for (const v of [
+    run.base_model_sha256, run.checkpoint_sha256, run.model_sha256, run.weights_sha256,
+    idObj.base_model_sha256, idObj.checkpoint_sha256, idObj.weights_sha256,
+    prov.base_model_sha256, prov.checkpoint_sha256, meta.base_model_sha256, meta.checkpoint_sha256,
+  ]) { const s = asStr(v); if (s.length >= 8) return s }
+  return null
+}
+
+function classifyExclusion(run: ScienceRunInput): keyof CurveExclusionCounts | null {
+  const meta = asRec(run.meta), prov = asRec(run.provenance)
+  const rev = asStr(run.revision).toLowerCase(), status = asStr(run.status).toLowerCase()
+  if (rev === 'retracted' || status === 'retracted' || run.retracted === true || run.canonical === false || run.historical === true || meta.historical === true) return 'retracted'
+  const mode = asStr(run.serving_mode || meta.serving_mode).toLowerCase()
+  const aliasHay = [
+    run.endpoint, run.base_url, run.served_via, run.notes, meta.endpoint, meta.served_via,
+    prov.endpoint, prov.served_via, ...(Array.isArray(run.tags) ? run.tags : []),
+  ].map(asStr).join(' ')
+  if (
+    run.gateway_alias === true || run.via_gateway === true || run.is_gateway_alias === true ||
+    meta.gateway_alias === true || prov.gateway_alias === true ||
+    mode === 'alias' || mode === 'gateway' || GATEWAY_ALIAS_RE.test(aliasHay)
+  ) return 'gatewayAlias'
+  if (run.verified === false || run.identity_verified === false || run.checkpoint_verified === false || meta.verified === false || prov.verified === false) return 'unverified'
+  if (!extractDigest(run) && run.verified !== true && run.identity_verified !== true) return 'unverified'
+  return null
+}
+
+export function matchCheckpointId(run: ScienceRunInput): CurveCheckpointId | null {
+  const meta = asRec(run.meta)
+  const hay = [
+    run.checkpoint, run.checkpoint_id, run.system, run.model, run.model_id, run.candidate,
+    run.arm, run.base_model_ref, meta.checkpoint, meta.checkpoint_id,
+    ...(Array.isArray(run.tags) ? run.tags : []),
+  ].map(asStr).join(' ').toLowerCase()
+  if (!hay) return null
+  if (/zen[\s._-]*8|zen8[\s._-]*adaptive/.test(hay)) return 'zen8-adaptive'
+  if (/zen[\s._-]*7[\s+._-]*1m|rung1[\s._-]*1m|\b1m[\s._-]*(pairs|rung|ckpt)/.test(hay)) return 'zen7-1m'
+  if (/zen[\s._-]*7[\s+._-]*100k|rung1[\s._-]*100k|\b100k\b/.test(hay)) return 'zen7-100k'
+  if (/zen[\s._-]*7[\s+._-]*10k|rung1[\s._-]*10k|\b10k\b/.test(hay)) return 'zen7-10k'
+  if (hay.includes(QWEN4_PINNED_REVISION) || /qwen\/?qwen4[\s._-]*35b|\bqwen4\b/.test(hay)) return 'qwen4-35b'
+  if (/zen[\s._-]*7/.test(hay)) return 'zen7-current'
+  return null
+}
+
+export function matchSuiteId(run: ScienceRunInput): CurveSuiteId | null {
+  const meta = asRec(run.meta)
+  const hay = [run.suite, run.benchmark, run.task, run.dataset, meta.suite, meta.benchmark].map(asStr).join(' ').toLowerCase()
+  if (/aime[\s._-]*2025|aime25/.test(hay)) return 'aime2025'
+  if (/if[\s._-]*bench/.test(hay)) return 'ifbench'
+  if (/gpqa[\s._-]*diamond|\bgpqa\b/.test(hay)) return 'gpqa-diamond'
+  if (/oss[\s._-]*40|oss40/.test(hay)) return 'oss40'
+  return null
+}
+
+const emptyCell = (suiteId: CurveSuiteId): SuiteMetricCell => ({
+  suiteId, status: 'PENDING', runId: null, accuracy: null, correct: null, total: null,
+  wilson95: null, mcnemarP: null, discordantB: null, discordantC: null,
+  ttftP50Ms: null, throughputTokS: null, wallTimeMs: null, baseModelSha256: null, recordedAt: null,
+})
+
+export function aggregateCurveFromRuns(runs: readonly ScienceRunInput[]): ResearchCurveSnapshot {
+  const excluded: CurveExclusionCounts = { retracted: 0, gatewayAlias: 0, unverified: 0, unmatched: 0 }
+  const cells = new Map<string, { ts: number; cell: SuiteMetricCell }>()
+  let verifiedRunCount = 0
+
+  for (const run of runs) {
+    const reason = classifyExclusion(run)
+    if (reason) { excluded[reason]++; continue }
+    const ckpt = matchCheckpointId(run), suite = matchSuiteId(run)
+    if (!ckpt || !suite) { excluded.unmatched++; continue }
+
+    const accM = findMeasure(run.measures, /^(accuracy_pct|accuracy|pass_rate|strict_prompt_acc|score)$/i)
+    const correct = asNum(run.correct) ?? asNum(run.passed) ?? asNum(accM?.n)
+    const total = asNum(run.total) ?? asNum(run.questions) ?? asNum(accM?.of)
+    const rawAcc = asNum(run.accuracy) ?? asNum(run.pass_rate) ?? asNum(run.score) ?? asNum(accM?.value)
+    const isPct = Boolean(accM?.metric?.toLowerCase().includes('pct'))
+    const accuracy = normRate(rawAcc, isPct) ?? (correct !== null && total !== null && total > 0 ? Math.min(1, Math.max(0, correct / total)) : null)
+    if (accuracy === null) { excluded.unmatched++; continue }
+
+    verifiedRunCount++
+    const ciLo = normRate(asNum(run.ci_lo) ?? asNum(accM?.lo), isPct), ciHi = normRate(asNum(run.ci_hi) ?? asNum(accM?.hi), isPct)
+    const ci = ciLo !== null && ciHi !== null && ciLo <= ciHi
+      ? { lo: ciLo, hi: ciHi, center: accuracy, k: correct ?? 0, n: total ?? 0 }
+      : (correct !== null && total !== null ? wilson95(correct, total) : null)
+    const discB = asNum(run.discordant_b), discC = asNum(run.discordant_c), repP = asNum(run.mcnemar_p) ?? asNum(run.p_value)
+    const mcnemarP = repP !== null && repP >= 0 && repP <= 1 ? repP : (discB !== null && discC !== null ? exactMcNemarP(Math.round(discB), Math.round(discC)) : null)
+    const wallS = asNum(run.wall_time_s), recordedAt = asStr(run.ended || run.recorded_at || run.when) || null
+    const ts = recordedAt ? (Date.parse(recordedAt) || 0) : 0
+    const key = `${ckpt}:${suite}`, prev = cells.get(key)
+    if (prev && prev.ts > ts) continue
+
+    cells.set(key, {
+      ts,
+      cell: {
+        suiteId: suite, status: 'measured', runId: asStr(run.id || run.run_id) || null,
+        accuracy, correct, total, wilson95: ci, mcnemarP, discordantB: discB, discordantC: discC,
+        ttftP50Ms: asNum(run.ttft_p50_ms) ?? asNum(run.p50_ttft_ms) ?? asNum(findMeasure(run.measures, /ttft/i)?.value),
+        throughputTokS: asNum(run.throughput_tok_s) ?? asNum(run.tok_per_s) ?? asNum(run.tokens_per_second) ?? asNum(findMeasure(run.measures, /tok_?s|tok_per_s|throughput/i)?.value),
+        wallTimeMs: asNum(run.wall_time_ms) ?? asNum(run.duration_ms) ?? (wallS !== null ? wallS * 1000 : null) ?? asNum(findMeasure(run.measures, /wall_time|duration/i)?.value),
+        baseModelSha256: extractDigest(run), recordedAt,
+      },
+    })
+  }
+
+  const checkpoints: CurveCheckpointRow[] = RESEARCH_CURVE_CHECKPOINTS.map((def) => {
+    const entries = RESEARCH_CURVE_SUITES.map((s) => [s.id, cells.get(`${def.id}:${s.id}`)?.cell ?? emptyCell(s.id)] as const)
+    const suites = Object.fromEntries(entries) as Record<CurveSuiteId, SuiteMetricCell>
+    const measured = entries.map(([, c]) => c).filter((c) => c.status === 'measured')
+    const status = measured.length === 0 ? 'PENDING' : measured.length === RESEARCH_CURVE_SUITES.length ? 'measured' : 'partial'
+    const allCounts = measured.length > 0 && measured.every((c) => c.correct !== null && c.total !== null && c.total > 0)
+    const pooledWilson = allCounts
+      ? wilson95(measured.reduce((a, c) => a + (c.correct ?? 0), 0), measured.reduce((a, c) => a + (c.total ?? 0), 0))
+      : (measured.length === 1 ? measured[0].wilson95 : null)
+    const allDisc = measured.length > 0 && measured.every((c) => c.discordantB !== null && c.discordantC !== null)
+    const pVals = measured.map((c) => c.mcnemarP).filter((p): p is number => p !== null)
+    const mcnemarP = allDisc
+      ? exactMcNemarP(Math.round(measured.reduce((a, c) => a + (c.discordantB ?? 0), 0)), Math.round(measured.reduce((a, c) => a + (c.discordantC ?? 0), 0)))
+      : (pVals.length ? Math.max(...pVals) : null)
+    return {
+      ...def, status, measuredSuites: measured.length, totalSuites: RESEARCH_CURVE_SUITES.length,
+      accuracy: meanOrNull(measured.map((c) => c.accuracy)), wilson95: pooledWilson, mcnemarP,
+      ttftP50Ms: meanOrNull(measured.map((c) => c.ttftP50Ms)), throughputTokS: meanOrNull(measured.map((c) => c.throughputTokS)),
+      wallTimeMs: meanOrNull(measured.map((c) => c.wallTimeMs)), baseModelSha256: measured.find((c) => c.baseModelSha256)?.baseModelSha256 ?? null, suites,
+    }
+  })
+
+  const cur = checkpoints.find((c) => c.id === 'zen7-current')!, tenK = checkpoints.find((c) => c.id === 'zen7-10k')!
+  const reasons: string[] = []
+  let matchedSuites = 0, regressedSuite: string | null = null
+  for (const s of RESEARCH_CURVE_SUITES) {
+    const a = cur.suites[s.id], b = tenK.suites[s.id]
+    if (a.status === 'measured' && b.status === 'measured') { matchedSuites++; if ((b.accuracy ?? 0) + 1e-9 < (a.accuracy ?? 0)) regressedSuite = s.label }
+  }
+  const deltaAccuracy = cur.accuracy !== null && tenK.accuracy !== null ? tenK.accuracy - cur.accuracy : null
+  if (matchedSuites < RESEARCH_CURVE_SUITES.length) reasons.push(`Matched 4-suite verification incomplete (${matchedSuites}/${RESEARCH_CURVE_SUITES.length})`)
+  if (deltaAccuracy === null || deltaAccuracy <= 0) reasons.push('Zen 7 + 10K requires positive macro accuracy lift over Zen 7 current')
+  if (regressedSuite) reasons.push(`Suite regression detected on ${regressedSuite}`)
+  if (tenK.mcnemarP === null || tenK.mcnemarP >= 0.05) reasons.push('Paired exact McNemar p < 0.05 required before unlocking 100K')
+
+  return {
+    checkpoints, measuredCheckpointCount: checkpoints.filter((c) => c.status !== 'PENDING').length,
+    verifiedRunCount, excludedCount: excluded.retracted + excluded.gatewayAlias + excluded.unverified + excluded.unmatched, excluded,
+    promotionGate: {
+      fromCheckpoint: 'zen7-10k', toCheckpoint: 'zen7-100k', baselineCheckpoint: 'zen7-current',
+      status: reasons.length === 0 ? 'ready' : 'locked', matchedSuites, requiredSuites: RESEARCH_CURVE_SUITES.length,
+      deltaAccuracy, mcnemarP: tenK.mcnemarP,
+      reasons: reasons.length ? reasons : ['All 4 matched suites verified with significant lift (p < 0.05)'],
+    },
+  }
+}
+
+export function createSseParser(onFrame: (frame: SseFrame) => void): { push: (chunk: string) => void; flush: () => void } {
+  let buf = '', event = 'message', id: string | null = null, dataLines: string[] = []
+  const emit = () => { if (dataLines.length > 0) { onFrame({ event: event || 'message', id, data: dataLines.join('\n') }); dataLines = [] } event = 'message'; id = null }
+  const handleLine = (line: string) => {
+    if (line === '') { emit(); return }
+    if (line.startsWith(':')) return
+    const idx = line.indexOf(':'), field = idx < 0 ? line : line.slice(0, idx), rawVal = idx < 0 ? '' : line.slice(idx + 1)
+    const val = rawVal.startsWith(' ') ? rawVal.slice(1) : rawVal
+    if (field === 'event') event = val
+    else if (field === 'data') dataLines.push(val)
+    else if (field === 'id') id = val
+  }
+  return {
+    push(chunk: string) { buf += chunk; const lines = buf.split(/\r?\n/); buf = lines.pop() ?? ''; for (const line of lines) handleLine(line) },
+    flush() { if (buf.length > 0) { handleLine(buf); buf = '' } emit() },
+  }
+}
+
+function decodeWorkflowFrame(frame: SseFrame, defaultNs: string): WorkflowStreamEvent {
+  let raw: unknown = frame.data
+  try { raw = JSON.parse(frame.data) } catch { /* plain text frame */ }
+  const obj = asRec(raw), data = asRec(obj.data)
+  const kind = asStr(obj.kind || obj.type || frame.event) || 'workflow.event'
+  const activityId = asStr(obj.activityId || obj.activity_id || obj.workflow_id || obj.id || data.activityId)
+  return {
+    event: frame.event, id: frame.id, kind, namespace: asStr(obj.namespace) || defaultNs,
+    activityId, runId: asStr(obj.runId || obj.run_id || data.runId) || activityId,
+    timestamp: asStr(obj.timestamp || obj.time) || new Date().toISOString(),
+    summary: asStr(obj.message || obj.summary || data.status || obj.status) || (typeof raw === 'string' ? raw : kind), raw,
+  }
+}
+
+/** Pure event-driven SSE stream over `GET {apiBase}/v1/workflow/events` (zero polling). */
+export async function subscribeWorkflowEvents(
+  apiBase: string, token: string | null, onEvent: (event: WorkflowStreamEvent) => void, signal: AbortSignal,
+  options: { fetchImpl?: typeof fetch; namespace?: string; org?: string | null; onOpen?: () => void } = {},
+): Promise<void> {
+  const fetchFn = options.fetchImpl ?? fetch, ns = (options.namespace ?? GPU_JOBS_NAMESPACE).trim()
+  const headers = iamHeaders(token, options.org, { Accept: 'text/event-stream', 'Cache-Control': 'no-cache' })
+  const res = await fetchFn(`${apiBase.replace(/\/+$/, '')}/v1/workflow/events`, { method: 'GET', headers, signal })
+  if (!res.ok) throw new Error(`SSE stream HTTP ${res.status}`)
+  if (!res.body) throw new Error('SSE response has no readable body')
+  options.onOpen?.()
+  const reader = res.body.getReader(), decoder = new TextDecoder()
+  const parser = createSseParser((frame) => { const ev = decodeWorkflowFrame(frame, ns); if (!ns || !ev.namespace || ev.namespace === ns) onEvent(ev) })
+  try {
+    while (!signal.aborted) { const { value, done } = await reader.read(); if (done) break; if (value) parser.push(decoder.decode(value, { stream: true })) }
+    parser.push(decoder.decode()); parser.flush()
+  } finally { await reader.cancel().catch(() => {}) }
+}
+
+export async function fetchScienceRuns(
+  apiBase: string, token: string | null,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal; org?: string | null } = {},
+): Promise<ScienceRunInput[]> {
+  const res = await (options.fetchImpl ?? fetch)(`${apiBase.replace(/\/+$/, '')}/v1/science/runs`, {
+    method: 'GET', headers: iamHeaders(token, options.org, { Accept: 'application/json' }), signal: options.signal,
+  })
+  if (!res.ok) throw new Error(`Science runs HTTP ${res.status}`)
+  const body = (await res.json()) as unknown
+  if (Array.isArray(body)) return body as ScienceRunInput[]
+  const obj = asRec(body)
+  return Array.isArray(obj.data) ? (obj.data as ScienceRunInput[]) : Array.isArray(obj.runs) ? (obj.runs as ScienceRunInput[]) : []
+}
+
+const offlineIdentity = (engineUrl: string, error: string): LocalEngineIdentity => ({
+  online: false, engineUrl, modelId: null, baseModelSha256: null, weightsSha256: null,
+  tokenizerSha256: null, quantization: null, engineBuild: null, overlayRev: null, mvccRev: null, error,
+})
+
+export async function probeLocalEngineIdentity(
+  engineUrl = DEFAULT_LOCAL_MEMORY_ENGINE_URL,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<LocalEngineIdentity> {
+  const cleanUrl = (engineUrl || DEFAULT_LOCAL_MEMORY_ENGINE_URL).replace(/\/+$/, '')
+  try {
+    const res = await (options.fetchImpl ?? fetch)(`${cleanUrl}/v1/learning/identity`, { method: 'GET', headers: { Accept: 'application/json' }, signal: options.signal })
+    if (!res.ok) return offlineIdentity(cleanUrl, `HTTP ${res.status}`)
+    const obj = asRec(await res.json()), overlayRev = asNum(obj.overlay_rev) ?? asNum(obj.mvcc_rev)
+    return {
+      online: true, engineUrl: cleanUrl, modelId: asStr(obj.model_id || obj.model) || null,
+      baseModelSha256: asStr(obj.base_model_sha256 || obj.checkpoint_sha256) || null,
+      weightsSha256: asStr(obj.weights_sha256) || null, tokenizerSha256: asStr(obj.tokenizer_sha256) || null,
+      quantization: asStr(obj.quantization) || null, engineBuild: asStr(obj.engine_build || obj.build || obj.version) || null,
+      overlayRev, mvccRev: asNum(obj.mvcc_rev) ?? overlayRev, error: null,
+    }
+  } catch (err) { return offlineIdentity(cleanUrl, err instanceof Error ? err.message : 'Local engine unreachable') }
+}
+
+export async function dispatchOpenResearchActivity(
+  apiBase: string, token: string | null, action: OpenResearchAction,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal; org?: string | null } = {},
+): Promise<OpenResearchDispatchResult> {
+  const fail = (status: string, error: string): OpenResearchDispatchResult =>
+    ({ ok: false, action, namespace: GPU_JOBS_NAMESPACE, activityId: null, runId: null, status, error })
+  if (!token?.trim()) return fail('auth_required', 'Sign in with Hanzo IAM to dispatch gpu-jobs activities.')
+  const payload = {
+    activityType: action === 'resume_rung1_10k' ? 'research.rung1.10k.resume' : 'research.benchmark.matched4.run',
+    taskQueue: GPU_JOBS_NAMESPACE,
+    input: {
+      action, baseline_ref: QWEN4_PINNED_REF, checkpoints: RESEARCH_CURVE_CHECKPOINTS.map((c) => c.id),
+      suites: RESEARCH_CURVE_SUITES.map((s) => s.id), require_direct_engine_identity: true,
+    },
+  }
+  try {
+    const res = await (options.fetchImpl ?? fetch)(`${apiBase.replace(/\/+$/, '')}/v1/workflow/namespaces/${GPU_JOBS_NAMESPACE}/activities`, {
+      method: 'POST', headers: iamHeaders(token, options.org, { Accept: 'application/json', 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload), signal: options.signal,
+    })
+    if (!res.ok) return fail('error', `Dispatch failed (HTTP ${res.status})`)
+    const obj = asRec(await res.json()), activityId = asStr(obj.activityId || obj.activity_id || obj.id || obj.workflow_id) || null
+    return {
+      ok: true, action, namespace: GPU_JOBS_NAMESPACE, activityId,
+      runId: asStr(obj.runId || obj.run_id) || activityId, status: asStr(obj.status || obj.state) || 'queued', error: null,
+    }
+  } catch (err) { return fail('offline', err instanceof Error ? err.message : 'Cloud workflow API unreachable') }
+}

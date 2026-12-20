@@ -1,3 +1,5 @@
 export * from './api'
 export * from './sanitizer'
+export * from './researchCurve'
 export { MemoryStudio, default, type MemoryStudioProps } from './MemoryStudio'
+export { ResearchCurvePanel, type ResearchCurvePanelProps } from './ResearchCurvePanel'

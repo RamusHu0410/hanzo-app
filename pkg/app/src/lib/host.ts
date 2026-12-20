@@ -180,7 +180,7 @@ export const science = (at?: string): string => {
   return !clean || clean === 'overview' ? SCIENCE : `${SCIENCE}/${clean}`
 }
 
-export const MEMORY_SUBROUTES = ['discover', 'mounted', 'create', 'test'] as const
+export const MEMORY_SUBROUTES = ['discover', 'mounted', 'create', 'test', 'research'] as const
 export type MemorySubroute = (typeof MEMORY_SUBROUTES)[number]
 
 /** Memory Studio at `/memory` (`discover`) or `/memory/<tab>`. */
