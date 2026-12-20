@@ -1,26 +1,18 @@
 'use client'
 
-/**
- * Open Network Research & 6-Checkpoint SOTA Improvement Curve panel.
- * Mounted as "Open Research" in `MemoryStudio.tsx` (Web + Hanzo Desktop Tauri v2).
- * Pure `@hanzo/ui` + `@hanzo/gui` tokens, event-driven SSE (zero polling), zero fake numbers.
- */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '@hanzo/i18n/react'
 import { XStack, YStack } from '@hanzo/gui'
 import { Button, Spinner, Text } from '@hanzo/ui'
-import {
-  Activity, CheckCircle2, Cpu, FlaskConical, Lock, Play, Radio, RefreshCw, ShieldAlert, Unlock,
-} from 'lucide-react'
+import { ChevronDown, ChevronUp, Cpu, Radio, RefreshCw } from 'lucide-react'
 import { api } from '../lib/api'
 import { bearer, org } from '../lib/session'
 import { DEFAULT_LOCAL_MEMORY_ENGINE_URL, shortDigest } from './api'
 import {
-  aggregateCurveFromRuns, dispatchOpenResearchActivity, fetchScienceRuns,
-  probeLocalEngineIdentity, RESEARCH_CURVE_SUITES, subscribeWorkflowEvents,
-  type CurveCheckpointRow, type LocalEngineIdentity, type OpenResearchAction,
-  type ScienceRunInput, type WorkflowStreamEvent,
+  aggregateCurveFromRuns, fetchScienceRuns, probeLocalEngineIdentity,
+  RESEARCH_CURVE_SUITES, subscribeWorkflowEvents,
+  type CurveCheckpointId, type CurveCheckpointRow, type CurveSuiteId, type LocalEngineIdentity,
+  type ScienceRunInput, type WilsonInterval,
 } from './researchCurve'
 
 export interface ResearchCurvePanelProps {
@@ -29,344 +21,244 @@ export interface ResearchCurvePanelProps {
   localOverlayRev?: number | null
 }
 
-function StatusPill({ label, strong = false, slot }: { label: string; strong?: boolean; slot?: string }) {
+const pct = (v: number) => (v * 100).toFixed(1) + '%'
+const interval = (v: WilsonInterval) => pct(v.lo) + ' – ' + pct(v.hi)
+const prob = (v: number) => v < 0.0001 ? '<0.0001' : v.toFixed(4)
+
+function Estimate({ ci }: { ci: WilsonInterval }) {
+  const p = ci.k / ci.n
   return (
-    <XStack
-      data-slot={slot} px="$2" py={2} rounded="$2" borderWidth={1}
-      borderColor={strong ? '$ink' : '$edge'} bg={strong ? '$raised' : 'var(--card)'} items="center" shrink={0}
-    >
-      <Text fontSize="$1" fontFamily="$mono" fontWeight={strong ? '600' : '500'} color={strong ? '$ink' : '$soft'} numberOfLines={1}>
-        {label}
-      </Text>
-    </XStack>
+    <svg width="100%" height={22} role="img" aria-label={pct(p) + ' · 95% Wilson CI ' + interval(ci)}>
+      <line x1="0" x2="100%" y1={11} y2={11} stroke="currentColor" strokeOpacity={0.12} />
+      {[25, 50, 75].map((v) => (
+        <line key={v} x1={v + '%'} x2={v + '%'} y1={7} y2={15} stroke="currentColor" strokeOpacity={0.22} />
+      ))}
+      <line x1={pct(ci.lo)} x2={pct(ci.hi)} y1={11} y2={11} strokeWidth={3} strokeLinecap="round" stroke="currentColor" />
+      <circle cx={pct(p)} cy={11} r={5} fill="currentColor" />
+    </svg>
   )
 }
 
-const fmtPct = (v: number | null) => (v === null ? 'PENDING' : `${(v * 100).toFixed(1)}%`)
-const fmtP = (v: number | null) => (v === null ? 'PENDING' : v < 0.0001 ? '<0.0001' : v.toFixed(4))
-const fmtMs = (v: number | null) => (v === null ? 'PENDING' : v >= 1000 ? `${(v / 1000).toFixed(2)}s` : `${Math.round(v)}ms`)
-const fmtTokS = (v: number | null) => (v === null ? 'PENDING' : v.toFixed(1))
-
-function CurveSparkline({ checkpoints }: { checkpoints: readonly CurveCheckpointRow[] }) {
-  const w = 600, h = 168, padL = 42, padR = 26, padT = 22, padB = 32
-  const plotW = w - padL - padR, plotH = h - padT - padB
-  const xAt = (i: number) => padL + (checkpoints.length > 1 ? (i / (checkpoints.length - 1)) * plotW : plotW / 2)
-  const yAt = (acc: number) => padT + (1 - Math.max(0, Math.min(1, acc))) * plotH
-  const pts = checkpoints.map((c, i) => (c.accuracy !== null ? { x: xAt(i), y: yAt(c.accuracy) } : null))
-    .filter((p): p is { x: number; y: number } => p !== null)
-
+function Evidence({ row }: { row: CurveCheckpointRow }) {
+  const { t } = useI18n()
   return (
-    <YStack width="100%" overflowX="auto" p="$2" rounded="$3" bg="$sunken" borderWidth={1} borderColor="$edge">
-      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label="6-checkpoint accuracy progression curve">
-        {[0, 0.5, 1].map((tick) => (
-          <g key={tick}>
-            <line x1={padL} y1={yAt(tick)} x2={w - padR} y2={yAt(tick)} stroke="var(--border)" strokeDasharray="3 3" strokeWidth={1} />
-            <text x={padL - 8} y={yAt(tick) + 3} textAnchor="end" fontSize={10} fill="var(--muted-foreground)">{`${Math.round(tick * 100)}%`}</text>
-          </g>
-        ))}
-        {pts.length >= 2 ? (
-          <polyline points={pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')} fill="none" stroke="var(--foreground)" strokeWidth={2} />
-        ) : null}
-        {checkpoints.map((c, i) => {
-          const x = xAt(i), measured = c.accuracy !== null, y = measured ? yAt(c.accuracy!) : padT + plotH
-          return (
-            <g key={c.id}>
-              {measured && c.wilson95 ? (
-                <line x1={x} y1={yAt(c.wilson95.hi)} x2={x} y2={yAt(c.wilson95.lo)} stroke="var(--muted-foreground)" strokeWidth={1.5} />
-              ) : null}
-              <circle
-                cx={x} cy={y} r={measured ? 5 : 4} fill={measured ? 'var(--foreground)' : 'none'}
-                stroke={measured ? 'var(--foreground)' : 'var(--muted-foreground)'} strokeWidth={1.5}
-                strokeDasharray={measured ? undefined : '2 2'}
-              />
-              <text x={x} y={y - 9} textAnchor="middle" fontSize={10} fill={measured ? 'var(--foreground)' : 'var(--muted-foreground)'}>
-                {measured ? `${(c.accuracy! * 100).toFixed(1)}%` : 'PENDING'}
-              </text>
-              <text x={x} y={h - 9} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)">{c.shortLabel}</text>
-            </g>
-          )
-        })}
-      </svg>
+    <YStack gap="$2" px="$3" pb="$3" data-slot={'curve-evidence-' + row.id}>
+      {RESEARCH_CURVE_SUITES.map((suite) => {
+        const r = row.suites[suite.id], ci = r.wilson95
+        if (!ci) return null
+        const timing = [
+          r.meanTtftMs === null ? '' : t('Mean TTFT {v} ms', { v: r.meanTtftMs.toFixed(1) }),
+          r.throughputTokS === null ? '' : t('{v} decode tok/s', { v: r.throughputTokS.toFixed(1) }),
+          r.wallTimeMs === null ? '' : t('{v} s total request time', { v: (r.wallTimeMs / 1000).toFixed(2) }),
+        ].filter(Boolean)
+        return (
+          <YStack key={suite.id} p="$3" rounded="$2" bg="$sunken" gap="$1" minW={0}>
+            <XStack flexWrap="wrap" items="center" gap="$2">
+              <Text color="$ink" fontWeight="600" fontSize="$3">{suite.label}</Text>
+              <Text color="$ink" fontFamily="$mono" fontSize="$2">{ci.k}/{ci.n} · {pct(ci.k / ci.n)}</Text>
+            </XStack>
+            <Text fontSize="$2" color="$soft">
+              95% Wilson CI {interval(ci)}{r.mcnemarP === null ? '' : ' · McNemar p ' + prob(r.mcnemarP)}
+            </Text>
+            {timing.length > 0 && <Text fontSize="$2" color="$soft">{timing.join(' · ')}</Text>}
+            <Text fontFamily="$mono" fontSize="$1" color="$soft" numberOfLines={1}>{r.runId}</Text>
+            <XStack flexWrap="wrap" gap="$2">
+              <Text fontFamily="$mono" fontSize="$1" color="$soft">{t('Weights')} {shortDigest(r.baseModelSha256!)}</Text>
+              <Text fontFamily="$mono" fontSize="$1" color="$soft">{t('Receipt')} {shortDigest(r.receiptSha256!)}</Text>
+            </XStack>
+          </YStack>
+        )
+      })}
     </YStack>
   )
 }
 
 export function ResearchCurvePanel({
-  engineUrl = DEFAULT_LOCAL_MEMORY_ENGINE_URL,
-  apiBase,
-  localOverlayRev = null,
+  engineUrl = DEFAULT_LOCAL_MEMORY_ENGINE_URL, apiBase, localOverlayRev = null,
 }: ResearchCurvePanelProps = {}) {
   const { t } = useI18n()
-  const resolvedApiBase = (apiBase ?? api()).replace(/\/+$/, '')
-
+  const base = (apiBase ?? api()).replace(/\/+$/, '')
   const [runs, setRuns] = useState<ScienceRunInput[]>([])
-  const [runsLoading, setRunsLoading] = useState(true)
-  const [runsError, setRunsError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
   const [identity, setIdentity] = useState<LocalEngineIdentity | null>(null)
-  const [identityLoading, setIdentityLoading] = useState(false)
+  const [live, setLive] = useState(true)
+  const [stream, setStream] = useState<'connecting' | 'live' | 'offline'>('connecting')
+  const [suite, setSuite] = useState<CurveSuiteId | null>(null)
+  const [expanded, setExpanded] = useState<CurveCheckpointId | null>(null)
+  const [study, setStudy] = useState<string | null>(null)
+  const current = useRef<AbortController | null>(null)
 
-  const [sseEnabled, setSseEnabled] = useState(true)
-  const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('disconnected')
-  const [sseError, setSseError] = useState<string | null>(null)
-  const [events, setEvents] = useState<WorkflowStreamEvent[]>([])
-  const sseAbortRef = useRef<AbortController | null>(null)
-
-  const [dispatching, setDispatching] = useState<OpenResearchAction | null>(null)
-  const [dispatchNotice, setDispatchNotice] = useState<string | null>(null)
-  const [dispatchError, setDispatchError] = useState<string | null>(null)
-
-  const curve = useMemo(() => aggregateCurveFromRuns(runs), [runs])
-
-  const refreshRuns = useCallback(async () => {
-    setRunsLoading(true); setRunsError(null)
+  const refresh = useCallback(async () => {
+    current.current?.abort()
+    const controller = new AbortController()
+    current.current = controller
+    const { signal } = controller
+    setLoading(true)
+    void probeLocalEngineIdentity(engineUrl, { signal }).then((value) => {
+      if (!signal.aborted) setIdentity(value)
+    })
     try {
-      setRuns(await fetchScienceRuns(resolvedApiBase, bearer(), { org: org() }))
-    } catch (err) {
-      setRuns([])
-      setRunsError(err instanceof Error ? err.message : 'Unable to reach /v1/science/runs')
+      const rows = await fetchScienceRuns(base, bearer(), { org: org(), signal })
+      if (signal.aborted) return
+      setRuns(rows)
+      setError(false)
+    } catch {
+      if (!signal.aborted) {
+        setError(true)
+        setRuns([])
+      }
     } finally {
-      setRunsLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [resolvedApiBase])
+  }, [base, engineUrl])
 
-  const refreshIdentity = useCallback(async () => {
-    setIdentityLoading(true)
-    setIdentity(await probeLocalEngineIdentity(engineUrl))
-    setIdentityLoading(false)
-  }, [engineUrl])
-
-  useEffect(() => { void refreshRuns(); void refreshIdentity() }, [refreshRuns, refreshIdentity])
-
-  // Pure event-driven SSE stream (zero setInterval / setTimeout polling loops)
   useEffect(() => {
-    if (!sseEnabled) {
-      sseAbortRef.current?.abort(); sseAbortRef.current = null
-      setSseStatus('disconnected'); setSseError(null)
-      return
-    }
-    const ctrl = new AbortController()
-    sseAbortRef.current = ctrl
-    setSseStatus('connecting'); setSseError(null)
+    setRuns([])
+    setIdentity(null)
+    void refresh()
+    return () => current.current?.abort()
+  }, [refresh])
 
-    void subscribeWorkflowEvents(
-      resolvedApiBase, bearer(),
-      (ev) => {
-        setEvents((prev) => [ev, ...prev].slice(0, 40))
-        if (/complete|finish|record|verified|benchmark/i.test(`${ev.kind} ${ev.summary}`)) void refreshRuns()
-      },
-      ctrl.signal,
-      { org: org(), onOpen: () => { if (!ctrl.signal.aborted) setSseStatus('connected') } },
-    )
-      .then(() => { if (!ctrl.signal.aborted) setSseStatus('disconnected') })
-      .catch((err) => {
-        if (ctrl.signal.aborted) return
-        setSseStatus('error')
-        setSseError(err instanceof Error ? err.message : 'SSE connection closed')
-      })
+  useEffect(() => {
+    if (!live) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setStream('connecting')
+    const closed = () => { if (!signal.aborted) setStream('offline') }
+    void subscribeWorkflowEvents(base, bearer(), (event) => {
+      if (!signal.aborted && /complete|finish|record|verified|retract|review/i.test(event.kind)) void refresh()
+    }, signal, { org: org(), onOpen: () => { if (!signal.aborted) setStream('live') } }).then(closed, closed)
+    return () => controller.abort()
+  }, [base, live, refresh])
 
-    return () => { ctrl.abort() }
-  }, [sseEnabled, resolvedApiBase, refreshRuns])
-
-  const handleDispatch = async (action: OpenResearchAction) => {
-    setDispatching(action); setDispatchNotice(null); setDispatchError(null)
-    const res = await dispatchOpenResearchActivity(resolvedApiBase, bearer(), action, { org: org() })
-    setDispatching(null)
-    if (res.ok) {
-      setDispatchNotice(t('Dispatched {action} to {ns} ({id}, status: {status}).', {
-        action, ns: res.namespace, id: res.activityId ?? 'queued', status: res.status,
-      }))
-    } else {
-      setDispatchError(res.error ?? t('Unable to dispatch workflow activity.'))
-    }
-  }
-
-  const gateReady = curve.promotionGate.status === 'ready'
-  const effectiveOverlayRev = identity?.overlayRev ?? localOverlayRev
+  const studies = useMemo(() => [...new Set(runs.flatMap((r) =>
+    r.kind === 'eval' && typeof r.study === 'string' && r.study.trim() ? [r.study] : [],
+  ))].sort(), [runs])
+  const selection = study && studies.includes(study) ? study : studies.length === 1 ? studies[0] : null
+  const curve = useMemo(() => aggregateCurveFromRuns(selection
+    ? runs.filter((r) => r.study === selection) : studies.length > 1 ? [] : runs), [runs, selection, studies.length])
+  const { promotionGate: comparison } = curve
+  const missing = !selection && studies.length > 1
+  const visible = (row: CurveCheckpointRow) => suite ? row.suites[suite].wilson95 : row.wilson95
+  const showChart = curve.checkpoints.some((row) => visible(row))
+  const revision = identity?.overlayRev ?? localOverlayRev
+  const status = error ? t('Science is unavailable. Refresh to reconnect.')
+    : missing ? t('Choose a study to compare results from one protocol.')
+    : loading && !runs.length ? t('Reading Science…')
+    : curve.verifiedRunCount === 0 ? t('No independently verified results yet. Missing scores stay blank.')
+    : suite ? t('Accuracy for each arm with a 95% Wilson interval.')
+    : t('Pooled accuracy requires all four suites on the same checkpoint. Select a suite to see individual results.')
 
   return (
-    <YStack data-slot="research-curve-panel" gap="$4">
-      <YStack p="$3.5" rounded="$3" borderWidth={1} borderColor="$edge" bg="var(--card)" gap="$3">
-        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-          <YStack gap="$0.5" minW={220} flex={1}>
+    <YStack data-slot="research-curve-panel" gap="$3" minW={0}>
+      <YStack bg="var(--card)" rounded="$3" borderWidth={1} borderColor="$edge" minW={0}>
+        <YStack p="$4" gap="$3">
+          <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
+            <YStack gap="$1" minW={0}>
+              <Text fontSize="$5" fontWeight="600" color="$ink">{t('Checkpoint comparison')}</Text>
+              <Text fontSize="$2" color="$soft">{t('Cloud Eval')} · {t('{n} verified runs', { n: curve.verifiedRunCount })}</Text>
+            </YStack>
             <XStack items="center" gap="$2" flexWrap="wrap">
-              <FlaskConical size={16} aria-hidden />
-              <Text fontSize="$3" fontWeight="600" color="$ink">{t('Open Research · Checkpoint comparison')}</Text>
-              <StatusPill label={`${curve.measuredCheckpointCount}/6 measured`} strong={curve.measuredCheckpointCount > 0} />
-              <StatusPill slot="promotion-gate-badge" label={gateReady ? '10K -> 100K: READY' : '10K -> 100K: LOCKED'} strong={gateReady} />
+              <Button size="sm" variant="ghost" data-slot="research-sse-toggle"
+                aria-pressed={live} onClick={() => setLive(!live)}>
+                <Radio size={14} aria-hidden />
+                {!live ? t('Paused') : stream === 'live' ? t('Live') : stream === 'connecting' ? t('Connecting') : t('Offline')}
+              </Button>
+              <Button size="sm" variant="outline" data-slot="research-refresh-runs" disabled={loading} onClick={() => void refresh()}>
+                {loading ? <Spinner size={14} /> : <RefreshCw size={14} aria-hidden />}
+                {t('Refresh')}
+              </Button>
             </XStack>
-            <Text fontSize="$2" color="$quiet">
-              {t('Only independently verified evaluations appear here. A pooled score requires all four suites on the same checkpoint.')}
-            </Text>
-          </YStack>
-
-          <XStack items="center" gap="$2" flexWrap="wrap">
-            <Button size="sm" variant="outline" data-slot="research-refresh-runs" disabled={runsLoading} onClick={() => void refreshRuns()}>
-              {runsLoading ? <Spinner size={13} /> : <RefreshCw size={13} aria-hidden />}
-              {t('Refresh runs')}
-            </Button>
-            <Button size="sm" data-slot="dispatch-resume-10k" disabled={dispatching !== null} onClick={() => void handleDispatch('resume_rung1_10k')}>
-              {dispatching === 'resume_rung1_10k' ? <Spinner size={13} /> : <Play size={13} aria-hidden />}
-              {t('Resume Rung-1 10K')}
-            </Button>
-            <Button size="sm" variant="outline" data-slot="dispatch-matched-4suite" disabled={dispatching !== null} onClick={() => void handleDispatch('run_matched_4suite_bench')}>
-              {dispatching === 'run_matched_4suite_bench' ? <Spinner size={13} /> : <Activity size={13} aria-hidden />}
-              {t('Run Matched 4-Suite Benchmark')}
-            </Button>
           </XStack>
-        </XStack>
-
-        {dispatchNotice ? (
-          <XStack p="$2.5" rounded="$2" borderWidth={1} borderColor="$edge" bg="$raised" items="center" gap="$2">
-            <CheckCircle2 size={14} aria-hidden />
-            <Text fontSize="$2" color="$ink">{dispatchNotice}</Text>
-          </XStack>
-        ) : null}
-        {dispatchError || runsError ? (
-          <XStack p="$2.5" rounded="$2" borderWidth={1} borderColor="$edge" bg="$sunken" items="center" gap="$2">
-            <ShieldAlert size={14} aria-hidden />
-            <Text fontSize="$2" color="$soft">{dispatchError ?? runsError}</Text>
-          </XStack>
-        ) : null}
-      </YStack>
-
-      <YStack p="$3.5" rounded="$3" borderWidth={1} borderColor="$edge" bg="var(--card)" gap="$3">
-        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-          <XStack items="center" gap="$2">
-            {gateReady ? <Unlock size={15} aria-hidden /> : <Lock size={15} aria-hidden />}
-            <Text fontSize="$2" fontWeight="600" color="$ink">
-              {t('10K → 100K comparison')}: {gateReady ? t('Ready') : t('Locked')}
-            </Text>
-          </XStack>
-          <Text fontSize="$1" fontFamily="$mono" color="$soft">{curve.promotionGate.reasons[0]}</Text>
-        </XStack>
-
-        <CurveSparkline checkpoints={curve.checkpoints} />
-
-        <YStack overflowX="auto" borderWidth={1} borderColor="$edge" rounded="$3">
-          <YStack minW={860}>
-            <XStack px="$3" py="$2" bg="$sunken" borderBottomWidth={1} borderColor="$edge" gap="$2" items="center">
-              <Text flex={2} fontSize="$1" fontFamily="$mono" color="$soft">{t('Checkpoint')}</Text>
-              <Text width={78} fontSize="$1" fontFamily="$mono" color="$soft">{t('Status')}</Text>
-              {RESEARCH_CURVE_SUITES.map((s) => (
-                <Text key={s.id} width={76} fontSize="$1" fontFamily="$mono" color="$soft">{s.shortLabel}</Text>
+          {studies.length > 0 && (
+            <XStack items="center" gap="$2" flexWrap="wrap">
+              <Text fontSize="$2" color="$soft">{t('Study')}</Text>
+              {studies.map((id) => (
+                <Button key={id} variant={id === selection ? 'outline' : 'ghost'} size="sm" aria-pressed={id === selection}
+                  onClick={() => { setStudy(id); setExpanded(null) }}>
+                  <Text color="$ink" numberOfLines={1} fontFamily="$mono" fontSize="$2">{id}</Text>
+                </Button>
               ))}
-              <Text width={128} fontSize="$1" fontFamily="$mono" color="$soft">{t('Pooled · 95% CI')}</Text>
-              <Text width={78} fontSize="$1" fontFamily="$mono" color="$soft">{t('McNemar p')}</Text>
-              <Text width={72} fontSize="$1" fontFamily="$mono" color="$soft">{t('p50 TTFT')}</Text>
-              <Text width={64} fontSize="$1" fontFamily="$mono" color="$soft">{t('tok/s')}</Text>
-              <Text width={66} fontSize="$1" fontFamily="$mono" color="$soft">{t('Wall')}</Text>
             </XStack>
-
-            {curve.checkpoints.map((row) => (
-              <XStack key={row.id} data-slot={`curve-row-${row.id}`} px="$3" py="$2.5" borderBottomWidth={1} borderColor="$edge" gap="$2" items="center">
-                <YStack flex={2} minW={0}>
-                  <Text fontSize="$2" fontWeight="600" color="$ink" numberOfLines={1}>{row.label}</Text>
-                  <Text fontSize="$1" fontFamily="$mono" color="$quiet" numberOfLines={1}>
-                    {row.pinnedRef ?? (row.baseModelSha256 ? `sha256:${shortDigest(row.baseModelSha256)}` : t('Awaiting verified checkpoint'))}
-                  </Text>
-                </YStack>
-                <XStack width={78}>
-                  <StatusPill label={row.status === 'PENDING' ? 'PENDING' : `${row.measuredSuites}/4`} strong={row.status === 'measured'} />
-                </XStack>
-                {RESEARCH_CURVE_SUITES.map((s) => (
-                  <Text key={s.id} width={76} fontSize="$1" fontFamily="$mono" color={row.suites[s.id].status === 'measured' ? '$ink' : '$quiet'}>
-                    {fmtPct(row.suites[s.id].accuracy)}
-                  </Text>
-                ))}
-                <YStack width={128}>
-                  <Text fontSize="$1" fontFamily="$mono" fontWeight="600" color={row.accuracy !== null ? '$ink' : '$quiet'}>{fmtPct(row.accuracy)}</Text>
-                  <Text fontSize="$1" fontFamily="$mono" color="$quiet">
-                    {row.wilson95 ? `[${(row.wilson95.lo * 100).toFixed(1)}, ${(row.wilson95.hi * 100).toFixed(1)}]` : '—'}
-                  </Text>
-                </YStack>
-                <Text width={78} fontSize="$1" fontFamily="$mono" color={row.mcnemarP !== null && row.mcnemarP < 0.05 ? '$ink' : '$quiet'}>{fmtP(row.mcnemarP)}</Text>
-                <Text width={72} fontSize="$1" fontFamily="$mono" color={row.ttftP50Ms !== null ? '$ink' : '$quiet'}>{fmtMs(row.ttftP50Ms)}</Text>
-                <Text width={64} fontSize="$1" fontFamily="$mono" color={row.throughputTokS !== null ? '$ink' : '$quiet'}>{fmtTokS(row.throughputTokS)}</Text>
-                <Text width={66} fontSize="$1" fontFamily="$mono" color={row.wallTimeMs !== null ? '$ink' : '$quiet'}>{fmtMs(row.wallTimeMs)}</Text>
-              </XStack>
+          )}
+          <XStack items="center" flexWrap="wrap" gap="$1" role="group" aria-label={t('Benchmark')}>
+            {[{ id: null, label: t('All suites') }, ...RESEARCH_CURVE_SUITES].map((s) => (
+              <Button key={s.id ?? 'all'} size="sm" variant={s.id === suite ? undefined : 'ghost'}
+                data-slot={'curve-tab-' + (s.id ?? 'all')} aria-pressed={s.id === suite} onClick={() => setSuite(s.id)}>
+                {s.label}
+              </Button>
             ))}
-          </YStack>
+          </XStack>
+          <Text color="$soft" fontSize="$2" role="status">{status}</Text>
         </YStack>
 
-        <Text fontSize="$1" fontFamily="$mono" color="$quiet">
-          {t('Verified runs: {verified} · Excluded: {excluded} (retracted: {retracted}, gateway-alias: {alias}, unverified: {unverified})', {
-            verified: curve.verifiedRunCount, excluded: curve.excludedCount,
-            retracted: curve.excluded.retracted, alias: curve.excluded.gatewayAlias, unverified: curve.excluded.unverified,
-          })}
-        </Text>
+        <XStack bg="$sunken" px="$3" py="$2" gap="$2" items="center">
+          <Text color="$soft" fontSize="$2" width={124}>{t('Model')}</Text>
+          <XStack flex={1} minW={0} justify="space-between">
+            {showChart && ['0%', '50%', '100%'].map((label) => (
+              <Text key={label} fontSize="$1" color="$soft" fontFamily="$mono">{label}</Text>
+            ))}
+          </XStack>
+          <Text color="$soft" fontSize="$2" width={76} textAlign="right">{t('Accuracy')}</Text>
+        </XStack>
+        {curve.checkpoints.map((row) => {
+          const ci = visible(row), open = expanded === row.id
+          const count = row.measuredSuites + '/' + row.totalSuites
+          return (
+            <YStack key={row.id} data-slot={'curve-row-' + row.id} borderBottomWidth={1} borderColor="$edge" minW={0}>
+              <XStack items="center" px="$3" py="$2" gap="$2" minH={52}>
+                <YStack width={124} gap="$0.5">
+                  <Text fontSize="$3" fontWeight="500" color="$ink">{row.label}</Text>
+                  {ci ? <Text fontSize="$1" fontFamily="$mono" color="$soft">{ci.k}/{ci.n}</Text>
+                    : !suite && row.measuredSuites > 0 && <Text fontSize="$1" color="$soft">{t('{n} suites', { n: count })}</Text>}
+                </YStack>
+                <YStack flex={1} minW={0} px="$1.5" color="$ink">
+                  {ci && <Estimate ci={ci} />}
+                </YStack>
+                <YStack width={76} items="flex-end">
+                  {row.measuredSuites > 0 ? (
+                    <Button size="sm" variant="ghost" data-slot={'curve-toggle-' + row.id}
+                      aria-expanded={open} aria-label={t('Evidence for {name}', { name: row.label })}
+                      onClick={() => setExpanded(open ? null : row.id)}>
+                      {ci ? pct(ci.k / ci.n) : '—'}
+                      {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                    </Button>
+                  ) : <Text fontSize="$3" color="$quiet" aria-label={t('Pending')}>—</Text>}
+                </YStack>
+              </XStack>
+              {open && row.measuredSuites > 0 && <Evidence row={row} />}
+            </YStack>
+          )
+        })}
+        <YStack p="$3" gap="$1">
+          <XStack justify="space-between" flexWrap="wrap" gap="$2" items="center">
+            <Text fontSize="$2" color="$soft">{t('10K vs. current')} · {comparison.matchedSuites}/{comparison.requiredSuites} {t('paired suites')}</Text>
+            <Text fontSize="$2" color="$ink" fontWeight="600" data-slot="promotion-gate-badge">
+              {comparison.status === 'ready' ? t('Ready for review') : t('Awaiting evidence')}
+            </Text>
+          </XStack>
+          {comparison.mcnemarP != null && comparison.deltaAccuracy != null && (
+            <Text fontFamily="$mono" fontSize="$2" color="$ink">Δ {(100 * comparison.deltaAccuracy).toFixed(2)} pp · McNemar p {prob(comparison.mcnemarP)}</Text>
+          )}
+          {curve.excludedCount > 0 && (
+            <Text fontSize="$2" color="$soft">{t('Excluded {n} runs with missing, conflicting or ineligible evidence.', { n: curve.excludedCount })}</Text>
+          )}
+        </YStack>
       </YStack>
 
-      <XStack gap="$3" flexWrap="wrap">
-        <YStack flex={1} minW={280} p="$3.5" rounded="$3" borderWidth={1} borderColor="$edge" bg="var(--card)" gap="$2.5">
-          <XStack items="center" justify="space-between" gap="$2">
-            <XStack items="center" gap="$2">
-              <Cpu size={15} aria-hidden />
-              <Text fontSize="$2" fontWeight="600" color="$ink">{t('Live Local Engine Identity')}</Text>
-            </XStack>
-            <XStack items="center" gap="$1.5">
-              <StatusPill label={identity?.online ? 'hanzod online' : 'hanzod offline'} strong={Boolean(identity?.online)} />
-              <Button size="sm" variant="outline" disabled={identityLoading} onClick={() => void refreshIdentity()}>
-                {identityLoading ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden />}
-                {t('Probe')}
-              </Button>
-            </XStack>
-          </XStack>
-
-          <YStack gap="$1.5" p="$2.5" rounded="$2" bg="$sunken" borderWidth={1} borderColor="$edge">
-            <Text fontSize="$1" fontFamily="$mono" color="$soft">endpoint: {identity?.engineUrl ?? engineUrl}/v1/learning/identity</Text>
-            <Text fontSize="$1" fontFamily="$mono" color="$ink">model_id: {identity?.modelId ?? 'PENDING'}</Text>
-            <Text fontSize="$1" fontFamily="$mono" color="$ink">base_model_sha256: {identity?.baseModelSha256 ? shortDigest(identity.baseModelSha256) : 'PENDING'}</Text>
-            <Text fontSize="$1" fontFamily="$mono" color="$soft">engine_build: {identity?.engineBuild ?? 'PENDING'}</Text>
-            <Text fontSize="$1" fontFamily="$mono" color="$ink">Zen 8 MVCC overlay_rev: {effectiveOverlayRev !== null ? String(effectiveOverlayRev) : 'PENDING'}</Text>
-          </YStack>
-          {identity && !identity.online ? (
-            <Text fontSize="$1" color="$quiet">
-              {t('Local hanzod (:36900) unreachable ({err}). Start Hanzo Desktop or local hanzod to verify checkpoint digests.', { err: identity.error ?? 'offline' })}
-            </Text>
-          ) : null}
-        </YStack>
-
-        <YStack flex={1} minW={300} p="$3.5" rounded="$3" borderWidth={1} borderColor="$edge" bg="var(--card)" gap="$2.5">
-          <XStack items="center" justify="space-between" gap="$2" flexWrap="wrap">
-            <XStack items="center" gap="$2">
-              <Radio size={15} aria-hidden />
-              <Text fontSize="$2" fontWeight="600" color="$ink">{t('Live Workflow SSE Stream')}</Text>
-            </XStack>
-            <XStack items="center" gap="$1.5">
-              <StatusPill label={`SSE: ${sseStatus}`} strong={sseStatus === 'connected'} />
-              <Button size="sm" variant="outline" data-slot="research-sse-toggle" onClick={() => setSseEnabled((v) => !v)}>
-                {sseEnabled ? t('Disconnect') : t('Connect')}
-              </Button>
-            </XStack>
-          </XStack>
-
-          <Text fontSize="$1" fontFamily="$mono" color="$quiet">GET {resolvedApiBase}/v1/workflow/events · namespace: gpu-jobs (event-driven, zero polling)</Text>
-          {sseError ? <Text fontSize="$1" color="$soft">{t('Stream status: {err}', { err: sseError })}</Text> : null}
-
-          <YStack gap="$1.5" maxH={220} overflowY="auto">
-            {events.length === 0 ? (
-              <YStack p="$3" rounded="$2" bg="$sunken" borderWidth={1} borderColor="$edge">
-                <Text fontSize="$1" color="$quiet">
-                  {sseEnabled
-                    ? t('Listening for live Rung-1 10K / 100K / 1M and matched 4-suite benchmark events...')
-                    : t('SSE stream disconnected. Click Connect to subscribe.')}
-                </Text>
-              </YStack>
-            ) : (
-              events.map((ev, idx) => (
-                <YStack key={`${ev.id ?? ev.activityId}-${idx}`} p="$2" rounded="$2" bg="$sunken" borderWidth={1} borderColor="$edge" gap="$0.5">
-                  <XStack items="center" justify="space-between" gap="$2">
-                    <Text fontSize="$1" fontFamily="$mono" fontWeight="600" color="$ink" numberOfLines={1}>{ev.kind}</Text>
-                    <Text fontSize="$1" fontFamily="$mono" color="$quiet" numberOfLines={1}>{ev.timestamp.slice(11, 19)}</Text>
-                  </XStack>
-                  <Text fontSize="$1" fontFamily="$mono" color="$soft" numberOfLines={1}>
-                    {ev.activityId || ev.runId ? `${ev.activityId || ev.runId} · ` : ''}{ev.summary}
-                  </Text>
-                </YStack>
-              ))
-            )}
-          </YStack>
-        </YStack>
+      <XStack px="$2" items="center" flexWrap="wrap" gap="$2">
+        <Cpu size={15} aria-hidden />
+        <Text color="$soft" fontSize="$2">{t('Local engine')}</Text>
+        <Text fontSize="$2" color="$ink" numberOfLines={1}>
+          {identity === null ? t('Checking…') : identity.online ? identity.modelId || t('Connected') : t('Offline')}
+        </Text>
+        {identity?.online && (
+          <Text fontSize="$1" fontFamily="$mono" color="$soft">
+            {identity.baseModelSha256 ? shortDigest(identity.baseModelSha256) : t('No measured digest')}
+            {revision === null ? '' : ' · ' + t('Revision {n}', { n: revision })}
+          </Text>
+        )}
       </XStack>
     </YStack>
   )

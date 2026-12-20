@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from 'vitest'
 import {
   aggregateCurveFromRuns,
   createSseParser,
-  dispatchOpenResearchActivity,
   exactMcNemarP,
   fetchScienceRuns,
   probeLocalEngineIdentity,
@@ -21,6 +20,7 @@ import { memory, place } from '../lib/host'
 
 const SHA_QWEN4 = 'e'.repeat(64)
 const reviewed = {
+  canonical: true, completion: 'complete', receipt_sha256: '9'.repeat(64),
   kind: 'eval', qualification_status: 'qualified_verified',
   verified_checks: ['server_registration_order', 'receipt_artifact_verified', 'checkpoint_measured_engine_identity',
     'achain_receipt_settlement', 'deterministic_regrade'],
@@ -29,6 +29,11 @@ const reviewed = {
 }
 const SHA_ZEN7 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const SHA_10K = '1010101010101010101010101010101010101010101010101010101010101010'
+
+function overall(k: number, n: number) {
+  const { lo, hi } = wilson95(k, n)!
+  return { category: 'all', metric: 'accuracy', n, of: n, value: k / n, lo, hi }
+}
 
 function makeVerifiedSuiteRuns(
   checkpoint: string,
@@ -42,7 +47,8 @@ function makeVerifiedSuiteRuns(
     baseline_run_id: checkpoint === 'zen7-10k' ? `run-zen7-current-${suite}-${idx}` : undefined,
     checkpoint,
     benchmark: suite,
-    base_model_sha256: sha,
+    checkpoint_sha256: sha, questions: s.n, answered: s.n,
+    measures: [overall(s.k, s.n)],
     correct: s.k,
     total: s.n,
     discordant_b: s.b ?? null,
@@ -55,11 +61,12 @@ function makeVerifiedSuiteRuns(
   }))
 }
 
-describe('canonical 6-checkpoint curve definition & routing', () => {
-  test('defines 6 canonical checkpoints with pinned Qwen4 ref and 4 matched suites', () => {
+describe('canonical comparison curve definition & routing', () => {
+  test('defines 7 arms with pinned Qwen4 ref and 4 matched suites', () => {
     expect(RESEARCH_CURVE_CHECKPOINTS.map((c) => c.id)).toEqual([
       'qwen4-35b',
       'zen7-current',
+      'zen7-memory',
       'zen7-10k',
       'zen7-100k',
       'zen7-1m',
@@ -80,7 +87,7 @@ describe('canonical 6-checkpoint curve definition & routing', () => {
     expect(place('/memory/research')).toEqual({ mode: 'memory', tab: 'research' })
   })
 
-  test('marks all 6 checkpoints honestly PENDING when no runs exist (zero fake numbers)', () => {
+  test('marks all arms honestly PENDING when no runs exist (zero fake numbers)', () => {
     const snap = aggregateCurveFromRuns([])
     expect(snap.measuredCheckpointCount).toBe(0)
     expect(snap.verifiedRunCount).toBe(0)
@@ -90,9 +97,6 @@ describe('canonical 6-checkpoint curve definition & routing', () => {
       expect(row.accuracy).toBeNull()
       expect(row.wilson95).toBeNull()
       expect(row.mcnemarP).toBeNull()
-      expect(row.ttftP50Ms).toBeNull()
-      expect(row.throughputTokS).toBeNull()
-      expect(row.wallTimeMs).toBeNull()
     }
   })
 })
@@ -141,8 +145,13 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
         id: 'ok-qwen4-aime',
         system: QWEN4_PINNED_REF,
         benchmark: 'AIME 2025',
-        base_model_sha256: SHA_QWEN4,
-        correct: 21,
+        checkpoint_sha256: SHA_QWEN4,
+        questions: 30, answered: 30, measures: [
+          overall(21, 30),
+          { category: 'all', metric: 'mean_ttft_ms', value: 137, n: 30, of: 30 },
+          { category: 'all', metric: 'decode_tokens_per_second', value: 52.4, n: 30, of: 30 },
+          { category: 'all', metric: 'total_request_wall_s', value: 8.1, n: 30, of: 30 },
+        ], correct: 21,
         total: 30,
         ttft_p50_ms: 145,
         throughput_tok_s: 52.4,
@@ -154,7 +163,7 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
         id: 'retracted-qwen4-aime',
         system: QWEN4_PINNED_REF,
         benchmark: 'AIME 2025',
-        base_model_sha256: SHA_QWEN4,
+        checkpoint_sha256: SHA_QWEN4,
         revision: 'retracted',
         correct: 30,
         total: 30,
@@ -175,7 +184,7 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
         id: 'alias-flag-zen7-gpqa',
         system: 'zen7-10k',
         benchmark: 'GPQA Diamond',
-        base_model_sha256: SHA_10K,
+        checkpoint_sha256: SHA_10K,
         gateway_alias: true,
         correct: 190,
         total: 198,
@@ -193,7 +202,7 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
         id: 'unverified-flag-zen7-100k',
         system: 'zen7-100k',
         benchmark: 'AIME 2025',
-        base_model_sha256: SHA_10K,
+        checkpoint_sha256: SHA_10K,
         verified: false,
         correct: 29,
         total: 30,
@@ -212,9 +221,9 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     expect(qwen4.measuredSuites).toBe(1)
     expect(qwen4.accuracy).toBeNull()
     expect(qwen4.suites.aime2025.accuracy).toBeCloseTo(21 / 30, 6)
-    expect(qwen4.ttftP50Ms).toBe(145)
-    expect(qwen4.throughputTokS).toBe(52.4)
-    expect(qwen4.wallTimeMs).toBe(8100)
+    expect(qwen4.suites.aime2025.meanTtftMs).toBe(137)
+    expect(qwen4.suites.aime2025.throughputTokS).toBe(52.4)
+    expect(qwen4.suites.aime2025.wallTimeMs).toBe(8100)
     expect(qwen4.suites.ifbench.status).toBe('PENDING')
 
     // All polluted checkpoints remain honestly PENDING
@@ -230,15 +239,34 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     for (const override of [
       { qualification_status: undefined, verified: true }, { qualification_status: 'candidate_consistent' },
       { kind: 'training' }, { verified_checks: ['checkpoint_measured_engine_identity'] },
-      { base_model_sha256: 'a1b2c3d4' }, { base_model_sha256: QWEN4_PINNED_REVISION },
+      { checkpoint_sha256: 'a1b2c3d4' }, { checkpoint_sha256: QWEN4_PINNED_REVISION },
       { unchecked_claims: ['deterministic_regrade'] }, { unchecked_claims: 'none' },
       { anti_forgery_reasons: ['MISMATCH'] }, { synthetic_unit_test: true }, { confined: false },
       { completion: 'partial' }, { total: 32 }, { pass_rate: 0.99 }, { correct: 1.5 },
     ]) expect(aggregateCurveFromRuns([{ ...control, ...override }]).verifiedRunCount).toBe(0)
-    const measures = [{ metric: 'accuracy', n: 100, of: 100, value: 0.7 }]
+    const measures = [overall(70, 100)]
     const snap = aggregateCurveFromRuns([{ ...control, correct: null, measures }])
     expect(snap.checkpoints[1].suites.ifbench.accuracy).toBe(0.7)
-    expect(snap.checkpoints[1].suites.ifbench.wilson95).toBeNull()
+    expect(snap.checkpoints[1].suites.ifbench.wilson95?.k).toBe(70)
+    for (const override of [
+      { measures: [...measures, ...measures] }, { measures: [{ ...measures[0], category: 'subset' }] },
+      { measures: [{ ...measures[0], n: 99 }] }, { measures: [{ ...measures[0], value: 0.701 }] },
+      { measures: [{ ...measures[0], hi: 1 }] }, { receipt_sha256: '0'.repeat(64) },
+      { canonical: undefined }, { completion: undefined }, { answered: 99 }, { benchmark: 'gpqa_smoke8' },
+      { benchmark: 'GPQA' }, { benchmark: 'GPQA Diamond pilot' }, { system: 'zen7+fw' }, { system: 'zen7+gate' },
+    ]) expect(aggregateCurveFromRuns([{ ...control, ...override }]).verifiedRunCount).toBe(0)
+  })
+
+  test('assigns combined memory to its own arm and refuses ambiguous cells', () => {
+    const [control] = makeVerifiedSuiteRuns('zen7-current', SHA_ZEN7, { IFBench: { k: 70, n: 100 } })
+    const memory = { ...control, id: 'paired', system: 'zen7+memctl', tags: ['zen8'] }
+    const snap = aggregateCurveFromRuns([control, memory])
+    expect(snap.verifiedRunCount).toBe(2)
+    expect(snap.checkpoints[1].suites.ifbench.runId).toBe(control.id)
+    expect(snap.checkpoints[2].suites.ifbench.runId).toBe('paired')
+    expect(snap.checkpoints.at(-1)?.status).toBe('PENDING')
+    expect(aggregateCurveFromRuns([control, { ...control, id: 'again' }]).verifiedRunCount).toBe(0)
+    expect(aggregateCurveFromRuns([control, { ...memory, id: control.id }]).verifiedRunCount).toBe(0)
   })
 
   test('ignores upstream verification unless Science binds its review to this run', async () => {
@@ -313,7 +341,7 @@ describe('aggregateCurveFromRuns filtering & 10K -> 100K promotion gate', () => 
     for (const diff of [
       { baseline_run_id: 'wrong' }, { dataset_digest: '0'.repeat(64) }, { prompt_digest: '' },
       { max_tokens: 8192 }, { temperature: 1 }, { study: 'other' }, { split: 'dev' },
-      { discordant_b: 25 }, { discordant_b: undefined, mcnemar_p: 0.001 }, { base_model_sha256: SHA_ZEN7 },
+      { discordant_b: 25 }, { discordant_b: undefined, mcnemar_p: 0.001 }, { checkpoint_sha256: SHA_ZEN7 },
     ]) {
       const altered = [...winning10k]
       altered[0] = { ...altered[0], ...diff }
@@ -397,7 +425,7 @@ describe('event-driven SSE parser & subscribeWorkflowEvents (zero polling)', () 
   })
 })
 
-describe('live /v1/science/runs, /v1/learning/identity & gpu-jobs dispatch', () => {
+describe('live /v1/science/runs, /v1/learning/identity', () => {
   test('probeLocalEngineIdentity decodes live hanzod identity and falls back honestly when offline', async () => {
     const okFetch: typeof fetch = async () =>
       new Response(JSON.stringify({
@@ -424,8 +452,9 @@ describe('live /v1/science/runs, /v1/learning/identity & gpu-jobs dispatch', () 
     expect(offline.error).toContain('ECONNREFUSED')
   })
 
-  test('fetchScienceRuns & dispatchOpenResearchActivity use IAM Bearer auth cleanly', async () => {
+  test('uses an authenticated read for Science', async () => {
     const fetchRuns: typeof fetch = async (url, init) => {
+      expect(init?.method).toBe('GET')
       expect(String(url)).toBe('https://api.hanzo.ai/v1/science/runs')
       expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-abc')
       return new Response(JSON.stringify({ upstream: { data: [{ id: 'r1' }] } }), { status: 200 })
@@ -433,32 +462,5 @@ describe('live /v1/science/runs, /v1/learning/identity & gpu-jobs dispatch', () 
     const rows = await fetchScienceRuns('https://api.hanzo.ai', 'tok-abc', { fetchImpl: fetchRuns })
     expect(rows).toHaveLength(1)
 
-    const unauth = await dispatchOpenResearchActivity('https://api.hanzo.ai', null, 'resume_rung1_10k')
-    expect(unauth.ok).toBe(false)
-    expect(unauth.status).toBe('auth_required')
-
-    let postedBody: Record<string, unknown> = {}
-    const dispatchFetch: typeof fetch = async (url, init) => {
-      expect(String(url)).toBe('https://api.hanzo.ai/v1/workflow/namespaces/gpu-jobs/activities')
-      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-abc')
-      postedBody = JSON.parse(String(init?.body)) as Record<string, unknown>
-      return new Response(JSON.stringify({ activityId: 'act-42', runId: 'run-42', status: 'queued' }), { status: 202 })
-    }
-    const dispatched = await dispatchOpenResearchActivity(
-      'https://api.hanzo.ai',
-      'tok-abc',
-      'run_matched_4suite_bench',
-      { fetchImpl: dispatchFetch },
-    )
-    expect(dispatched).toEqual({
-      ok: true,
-      action: 'run_matched_4suite_bench',
-      namespace: 'gpu-jobs',
-      activityId: 'act-42',
-      runId: 'run-42',
-      status: 'queued',
-      error: null,
-    })
-    expect(postedBody.activityType).toBe('research.benchmark.matched4.run')
   })
 })

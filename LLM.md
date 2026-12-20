@@ -470,6 +470,12 @@ Science.tsx loads the ledger once and hands each tab its slice.
 - `listRuns` pages `GET /v1/research/runs` at `limit=200` by its `next` cursor, at
   most 5 pages (1000 runs).
 
+The research view under Memory reads `/v1/science/runs` and joins each result to
+the independent review for its ID. One study per comparison. The Zen 7 memory arm,
+the original weights and Zen 8 stay separate. Missing values have no chart marker.
+A completed job refreshes the view via workflow events. Only the registered Science
+service schedules evaluations. The panel issues reads only.
+
 ## The accounts signed in on this browser
 
 IAM holds one session per person in its cookie and lists them (`GET
