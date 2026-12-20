@@ -28,7 +28,7 @@ const prob = (v: number) => v < 0.0001 ? '<0.0001' : v.toFixed(4)
 function Estimate({ ci }: { ci: WilsonInterval }) {
   const p = ci.k / ci.n
   return (
-    <svg style={{ color: 'var(--ink, currentColor)' }} width="100%" height={22} role="img" aria-label={pct(p) + ' · 95% Wilson CI ' + interval(ci)}>
+    <svg color="var(--ink, currentColor)" width="100%" height={22} role="img" aria-label={pct(p) + ' · 95% Wilson CI ' + interval(ci)}>
       <line x1="0" x2="100%" y1={11} y2={11} stroke="currentColor" strokeOpacity={0.12} />
       {[25, 50, 75].map((v) => (
         <line key={v} x1={v + '%'} x2={v + '%'} y1={7} y2={15} stroke="currentColor" strokeOpacity={0.22} />
