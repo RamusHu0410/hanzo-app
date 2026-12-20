@@ -112,6 +112,7 @@ export const TERMINALS = '/tabs'
 export const BETA = '/beta'
 export const RESEARCH = '/research'
 export const SCIENCE = '/science'
+export const MEMORY = '/memory'
 export const CYBER = '/cyber'
 export const LEARN = '/learn'
 export const MAIL = '/mail'
@@ -166,6 +167,15 @@ export type ScienceSubroute = (typeof SCIENCE_SUBROUTES)[number]
 export const science = (at?: string): string => {
   const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
   return !clean || clean === 'overview' ? SCIENCE : `${SCIENCE}/${clean}`
+}
+
+export const MEMORY_SUBROUTES = ['discover', 'mounted', 'create', 'test'] as const
+export type MemorySubroute = (typeof MEMORY_SUBROUTES)[number]
+
+/** Memory Studio at `/memory` (`discover`) or `/memory/<tab>`. */
+export const memory = (at?: string): string => {
+  const clean = (at ?? '').replace(/^\/+|\/+$/g, '')
+  return !clean || clean === 'discover' ? MEMORY : `${MEMORY}/${clean}`
 }
 
 /**
@@ -263,6 +273,7 @@ export type Place =
   | { mode: 'flow'; at: string }
   | { mode: 'tabs' }
   | { mode: 'research'; tab?: ScienceSubroute }
+  | { mode: 'memory'; tab?: MemorySubroute }
   | { mode: 'cyber'; tab?: CyberSubroute }
   | { mode: 'learn'; slug: string | null }
   | { mode: 'mail'; at: string }
@@ -326,6 +337,14 @@ export function place(pathname: string): Place | null {
       return sub === 'overview' ? { mode: 'research' } : { mode: 'research', tab: sub as ScienceSubroute }
     }
     return { mode: 'research' }
+  }
+  if (p === MEMORY || p.startsWith(`${MEMORY}/`)) {
+    const rest = p.startsWith(`${MEMORY}/`) ? p.slice(MEMORY.length + 1) : ''
+    const sub = rest.split('/')[0]?.toLowerCase() ?? ''
+    if ((MEMORY_SUBROUTES as readonly string[]).includes(sub)) {
+      return sub === 'discover' ? { mode: 'memory' } : { mode: 'memory', tab: sub as MemorySubroute }
+    }
+    return { mode: 'memory' }
   }
   if (p === CYBER || p.startsWith(`${CYBER}/`)) {
     const rest = p.startsWith(`${CYBER}/`) ? p.slice(CYBER.length + 1) : ''
@@ -406,6 +425,7 @@ export function page(pathname: string): string {
   if (at.mode === 'chat') return at.thread ? `${CHAT}/:id` : CHAT
   if (at.mode === 'tabs') return TERMINALS
   if (at.mode === 'research') return at.tab ? `${SCIENCE}/${at.tab}` : RESEARCH
+  if (at.mode === 'memory') return at.tab ? `${MEMORY}/${at.tab}` : MEMORY
   if (at.mode === 'cyber') return at.tab ? `${CYBER}/${at.tab}` : CYBER
   if (at.mode === 'learn') return at.slug ? `${LEARN}/:slug` : LEARN
   if (at.mode === 'mail') return MAIL
@@ -529,7 +549,9 @@ export function resume(): string {
                               ? TERMINALS
                               : kept === 'research' || kept === 'science'
                                 ? SCIENCE
-                                : HOME
+                                : kept === 'memory'
+                                  ? MEMORY
+                                  : HOME
   } catch {
     return HOME
   }
