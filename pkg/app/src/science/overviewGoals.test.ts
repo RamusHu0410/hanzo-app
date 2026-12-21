@@ -218,6 +218,26 @@ describe('summarizeOverviewGoals', () => {
     expect(out.datasets).toEqual({ recordCount: 1, totalDecontaminatedRows: 42500 })
     expect(out.queue).toMatchObject({ running: 1, queued: 1, deferred: 0, unavailable: false })
   })
+
+  test('sums or reads direct training_rows from multi-domain kind=dataset runs', () => {
+    const datasetRun: RunRecord = {
+      id: 'ds-corpus',
+      kind: 'dataset',
+      benchmark: 'dataset:zen7-corpus',
+      completion: 'complete',
+      training_rows: 93669,
+      measures: [
+        { category: 'science.physics', metric: 'decontaminated_training_rows', value: 12420 },
+        { category: 'science.chemistry', metric: 'decontaminated_training_rows', value: 10850 },
+      ],
+    }
+    const out = summarizeOverviewGoals({
+      summary: emptySummary,
+      experiments: [],
+      runs: [datasetRun],
+    })
+    expect(out.datasets).toEqual({ recordCount: 1, totalDecontaminatedRows: 93669 })
+  })
 })
 
 describe('deriveBenchmarkDeltas epistemic truth & protocol mismatch', () => {

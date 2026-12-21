@@ -145,11 +145,26 @@ function extractDatasetRowsFromExperiment(exp: ExperimentRecord): number | null 
 }
 
 function extractDatasetRowsFromRun(run: RunRecord): number | null {
+  for (const direct of [run.training_rows, run.rows, run.row_count, run.total_samples]) {
+    const parsed = parsePositiveInt(direct)
+    if (parsed !== null) return parsed
+  }
+  let allMeasure: number | null = null
+  let catSum = 0
+  let catCount = 0
   for (const m of run.measures ?? []) {
     if (/decontam|row|sample|example|record/i.test(m.metric) && Number.isFinite(m.value) && m.value > 0) {
-      return Math.round(m.value)
+      const cat = (m.category ?? '').trim().toLowerCase()
+      if (!cat || cat === 'all' || cat === 'overall') {
+        allMeasure = allMeasure === null ? Math.round(m.value) : Math.max(allMeasure, Math.round(m.value))
+      } else {
+        catSum += Math.round(m.value)
+        catCount += 1
+      }
     }
   }
+  if (allMeasure !== null) return allMeasure
+  if (catCount > 0) return catSum
   if (run.notes) {
     const explicitKey = /\b(?:decontaminated_rows|decontam_rows|clean_rows|rows)\s*[:=]\s*([\d,]+)/i.exec(run.notes)
     if (explicitKey?.[1]) {
@@ -585,7 +600,7 @@ export function OverviewTab({
           <YStack
             data-slot="goal-card-studies"
             flex={1}
-            flexBasis={200}
+            flexBasis={165}
             minW={0}
             maxW="100%"
             p="$3"
@@ -632,7 +647,7 @@ export function OverviewTab({
           <YStack
             data-slot="goal-card-hypotheses"
             flex={1}
-            flexBasis={200}
+            flexBasis={165}
             minW={0}
             maxW="100%"
             p="$3"
@@ -678,7 +693,7 @@ export function OverviewTab({
           <YStack
             data-slot="goal-card-runs"
             flex={1.3}
-            flexBasis={240}
+            flexBasis={205}
             minW={0}
             maxW="100%"
             p="$3"
@@ -744,7 +759,7 @@ export function OverviewTab({
           <YStack
             data-slot="goal-card-datasets"
             flex={1}
-            flexBasis={200}
+            flexBasis={165}
             minW={0}
             maxW="100%"
             p="$3"
@@ -784,7 +799,7 @@ export function OverviewTab({
           <YStack
             data-slot="goal-card-queue"
             flex={1}
-            flexBasis={200}
+            flexBasis={165}
             minW={0}
             maxW="100%"
             p="$3"

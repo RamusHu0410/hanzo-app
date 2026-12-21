@@ -23,6 +23,7 @@ test('backend names the first accelerator; Blackwell CUDA carries NVFP4', () => 
   expect(backendOf([{ arch: 'sm_90' }])).toMatchObject({ backend: 'CUDA', nvfp4: false })
   expect(backendOf([{ arch: 'gfx1151' }]).backend).toBe('ROCm')
   expect(backendOf([{ arch: 'metal' }]).backend).toBe('Metal')
+  expect(backendOf([{ arch: 'metal3', name: 'Apple M3 Ultra 76-Core GPU' }]).backend).toBe('Metal')
   expect(backendOf([]).backend).toBe('CPU')
 })
 

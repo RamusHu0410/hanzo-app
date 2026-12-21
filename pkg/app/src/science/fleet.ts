@@ -24,7 +24,7 @@ export function backendOf(gpus: readonly { arch?: string; name?: string }[]): Pi
   const sm = /^sm_(\d+)/.exec(arch)
   if (sm) return { backend: 'CUDA', nvfp4: Number(sm[1]) >= 100, accelerator }
   if (/^gfx/.test(arch)) return { backend: 'ROCm', nvfp4: false, accelerator }
-  if (arch === 'metal') return { backend: 'Metal', nvfp4: false, accelerator }
+  if (arch.startsWith('metal') || /\bapple\b/i.test(accelerator)) return { backend: 'Metal', nvfp4: false, accelerator }
   if (arch === 'vulkan') return { backend: 'Vulkan', nvfp4: false, accelerator }
   return { backend: 'CPU', nvfp4: false, accelerator }
 }

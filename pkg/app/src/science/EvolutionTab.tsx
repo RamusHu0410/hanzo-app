@@ -714,8 +714,8 @@ export function EvolutionTab({
                 bg="transparent"
                 value={query}
                 onChangeText={setQuery}
-                placeholder={t('Filter 99 apps by name, HIP, suite, or source repo…')}
-                aria-label={t('Filter 99 apps')}
+                placeholder={t('Filter {n} apps by name, HIP, suite, or source repo…', { n: CATALOG.length })}
+                aria-label={t('Filter {n} apps', { n: CATALOG.length })}
                 data-slot="evolution-search"
               />
             </XStack>
@@ -763,7 +763,7 @@ export function EvolutionTab({
         </YStack>
       </YStack>
 
-      {/* Catalog-backed 99-App Lineage Table */}
+      {/* Catalog-backed App Lineage Table */}
       <YStack gap="$2" data-slot="evolution-catalog-list">
         {filteredApps.map((app) => {
           const ev = evidenceByApp.get(app.id)

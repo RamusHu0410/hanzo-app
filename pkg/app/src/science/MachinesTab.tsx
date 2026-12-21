@@ -103,6 +103,7 @@ export function MachinesTab({
   const [activityFilter, setActivityFilter] = useState<JobStatusFilter>('all')
   const [activityQuery, setActivityQuery] = useState('')
   const [showRawDiagnostic, setShowRawDiagnostic] = useState(false)
+  const [showRawPayload, setShowRawPayload] = useState(false)
   const [copiedCmd, setCopiedCmd] = useState(false)
 
   const [busy, setBusy] = useState(false)
@@ -294,6 +295,7 @@ export function MachinesTab({
 
   useEffect(() => {
     setShowRawDiagnostic(false)
+    setShowRawPayload(false)
     setCopiedCmd(false)
   }, [inspectedJob?.activityId])
 
@@ -1055,16 +1057,34 @@ export function MachinesTab({
                   </YStack>
                 ) : null}
 
-                <YStack p="$2.5" rounded="$2" bg="$hover" maxH={240} overflowY="auto">
-                  <Text fontSize="$1" color="$soft" fontFamily="$mono">
-                    {JSON.stringify(
-                      inspectedJob.result !== undefined
-                        ? { result: inspectedJob.result }
-                        : { input: inspectedJob.input ?? {} },
-                      null,
-                      2,
-                    )}
-                  </Text>
+                <YStack gap="$1.5">
+                  <XStack items="center" justify="space-between" gap="$2">
+                    <Text fontSize="$1" color="$quiet" fontFamily="$mono">
+                      {inspectedJob.result !== undefined ? t('result payload') : t('input payload')}
+                    </Text>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-slot="job-toggle-raw-payload"
+                      aria-expanded={showRawPayload}
+                      onPress={() => setShowRawPayload((v) => !v)}
+                    >
+                      {showRawPayload ? t('Hide raw JSON') : t('Show raw JSON')}
+                    </Button>
+                  </XStack>
+                  {showRawPayload ? (
+                    <YStack p="$2.5" rounded="$2" bg="$hover" maxH={240} overflowY="auto">
+                      <Text fontSize="$1" color="$soft" fontFamily="$mono">
+                        {JSON.stringify(
+                          inspectedJob.result !== undefined
+                            ? { result: inspectedJob.result }
+                            : { input: inspectedJob.input ?? {} },
+                          null,
+                          2,
+                        )}
+                      </Text>
+                    </YStack>
+                  ) : null}
                 </YStack>
               </YStack>
             ) : null}

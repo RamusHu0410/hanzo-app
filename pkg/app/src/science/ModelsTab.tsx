@@ -510,7 +510,7 @@ export function ModelsTab({
   )
 
   return (
-    <YStack data-slot="science-models" gap="$4" minW={0}>
+    <YStack data-slot="science-models" gap="$4" minW={0} maxW="100%">
       {/* ── Top Control Bar: Family + Format + Truth Filter + Refresh ──────── */}
       <YStack
         data-slot="models-toolbar"
@@ -520,9 +520,11 @@ export function ModelsTab({
         borderColor="$edge"
         bg="$panel"
         gap="$3"
+        minW={0}
+        maxW="100%"
       >
-        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2.5">
-          <YStack gap="$0.5" flex={1} minW={220}>
+        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2.5" minW={0} maxW="100%">
+          <YStack gap="$0.5" flex={1} flexBasis={220} minW={0} maxW="100%">
             <Text render="h2" m={0} fontSize="$4" fontWeight="600" color="$ink">
               {t('Model Zoo & Variation Radar')}
             </Text>
@@ -535,7 +537,7 @@ export function ModelsTab({
             </Text>
           </YStack>
 
-          <XStack items="center" gap="$2" flexWrap="wrap">
+          <XStack items="center" gap="$2" flexWrap="wrap" minW={0} maxW="100%">
             <XStack
               data-slot="models-truth-toggle"
               role="group"
@@ -546,6 +548,8 @@ export function ModelsTab({
               borderWidth={1}
               borderColor="$edge"
               gap={2}
+              flexWrap="wrap"
+              maxW="100%"
             >
               <Button
                 size="xs"
@@ -587,9 +591,9 @@ export function ModelsTab({
           </XStack>
         </XStack>
 
-        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2.5">
+        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2.5" minW={0} maxW="100%">
           {/* Dynamic Family Switcher (only families observed in live data) */}
-          <XStack items="center" gap="$1.5" flexWrap="wrap" data-slot="models-family-filter">
+          <XStack items="center" gap="$1.5" flexWrap="wrap" minW={0} maxW="100%" data-slot="models-family-filter">
             <Button
               size="xs"
               variant={familyFilter === 'all' ? 'secondary' : 'outline'}
@@ -624,8 +628,10 @@ export function ModelsTab({
             bg="$sunken"
             borderWidth={1}
             borderColor="$edge"
-            minW={200}
-            maxW={300}
+            flexBasis={200}
+            minW={0}
+            maxW="100%"
+            $sm={{ maxW: 300 }}
             flex={1}
           >
             <Search size={13} color="var(--muted-foreground)" aria-hidden />
@@ -713,9 +719,11 @@ export function ModelsTab({
         borderColor="$edge"
         bg="$panel"
         gap="$3"
+        minW={0}
+        maxW="100%"
       >
-        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-          <YStack gap={2}>
+        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" minW={0} maxW="100%">
+          <YStack gap={2} flex={1} flexBasis={220} minW={0} maxW="100%">
             <Text fontSize="$3" fontWeight="600" color="$ink">
               {t('Checkpoints & Variations')}
             </Text>
@@ -725,7 +733,7 @@ export function ModelsTab({
               })}
             </Text>
           </YStack>
-          <XStack items="center" gap="$2">
+          <XStack items="center" gap="$2" shrink={0}>
             <Text fontSize="$1" fontFamily="$mono" color="$quiet" data-slot="models-pinned-count">
               {pinnedOverlays.length}/{MAX_PINNED_OVERLAYS} {t('pinned')}
             </Text>
@@ -763,8 +771,10 @@ export function ModelsTab({
                   aria-pressed={pinned}
                   onClick={() => togglePin(entry.key)}
                   flex={1}
-                  minW={220}
-                  maxW={340}
+                  flexBasis={220}
+                  minW={0}
+                  maxW="100%"
+                  $sm={{ maxW: 340 }}
                   p="$3"
                   rounded="$3"
                   borderWidth={1}
@@ -857,10 +867,12 @@ export function ModelsTab({
           borderColor="$edge"
           bg="$panel"
           gap="$3.5"
+          minW={0}
+          maxW="100%"
         >
           {/* Domain Group Selector + Sub-domain Chips + Pagination */}
-          <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-            <XStack items="center" gap="$1.5" flexWrap="wrap" data-slot="models-domain-groups">
+          <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" minW={0} maxW="100%">
+            <XStack items="center" gap="$1.5" flexWrap="wrap" minW={0} maxW="100%" data-slot="models-domain-groups">
               {DOMAIN_GROUPS.map((grp) => {
                 const count = domainCounts.get(grp.id) ?? 0
                 const on = domainGroup === grp.id
@@ -907,7 +919,7 @@ export function ModelsTab({
 
           {/* Dynamic N-Dim Sub-Domain Filter Chips */}
           {domainGroup === 'all' && subDomains.length > 1 ? (
-            <XStack items="center" gap="$1.5" flexWrap="wrap" data-slot="models-subdomain-chips">
+            <XStack items="center" gap="$1.5" flexWrap="wrap" minW={0} maxW="100%" data-slot="models-subdomain-chips">
               <Button
                 size="xs"
                 variant={subDomain === 'all' ? 'secondary' : 'ghost'}
@@ -938,7 +950,7 @@ export function ModelsTab({
           ) : null}
 
           {/* Clickable Series Legend */}
-          <XStack items="center" gap="$2" flexWrap="wrap" data-slot="models-radar-legend">
+          <XStack items="center" gap="$2" flexWrap="wrap" minW={0} maxW="100%" data-slot="models-radar-legend">
             {pinnedOverlays.map((entry, idx) => {
               const hidden = hiddenSeries.has(entry.key)
               const color = SERIES_COLORS[idx % SERIES_COLORS.length]!
@@ -954,6 +966,8 @@ export function ModelsTab({
                   opacity={hidden ? 0.55 : 1}
                   items="center"
                   gap="$1.5"
+                  maxW="100%"
+                  minW={0}
                 >
                   <XStack
                     render="button"
@@ -997,9 +1011,9 @@ export function ModelsTab({
               {t('No evaluated dimensions in this domain group for the pinned checkpoints.')}
             </Text>
           ) : (
-            <XStack gap="$5" flexWrap="wrap" items="flex-start">
+            <XStack gap="$5" flexWrap="wrap" items="flex-start" minW={0} maxW="100%">
               {/* Left: SVG Radar (renders polygon at 3+ axes, crisp fallback notice at 1-2 axes) */}
-              <YStack flex={1} minW={280} items="center" gap="$2">
+              <YStack flex={1} flexBasis={280} minW={0} maxW="100%" items="center" gap="$2">
                 {comparisonRows.length >= 3 ? (
                   <RadarChart
                     rows={comparisonRows}
@@ -1037,8 +1051,8 @@ export function ModelsTab({
               </YStack>
 
               {/* Right: Results Data Charts (Horizontal Bars + Wilson 95% CI + Protocol-Guarded Delta) */}
-              <YStack flex={1.2} minW={280} gap="$3" data-slot="models-results-chart">
-                <XStack items="center" justify="space-between" flexWrap="wrap" gap="$1">
+              <YStack flex={1.2} flexBasis={280} minW={0} maxW="100%" gap="$3" data-slot="models-results-chart">
+                <XStack items="center" justify="space-between" flexWrap="wrap" gap="$1" minW={0} maxW="100%">
                   <Text fontSize="$2" fontWeight="600" color="$ink">
                     {t('Quant Parity & Checkpoint Progress')}
                   </Text>
@@ -1049,7 +1063,7 @@ export function ModelsTab({
                   </Text>
                 </XStack>
 
-                <YStack gap="$2.5">
+                <YStack gap="$2.5" minW={0} maxW="100%">
                   {comparisonRows.map((row) => (
                     <YStack
                       key={row.axis}
@@ -1060,8 +1074,10 @@ export function ModelsTab({
                       borderColor={row.hasProtocolMismatch ? 'var(--state-warning)' : '$edge'}
                       bg="$sunken"
                       gap="$2"
+                      minW={0}
+                      maxW="100%"
                     >
-                      <XStack items="center" justify="space-between" flexWrap="wrap" gap="$1.5">
+                      <XStack items="center" justify="space-between" flexWrap="wrap" gap="$1.5" minW={0} maxW="100%">
                         <Text fontSize="$2" fontWeight="600" color="$ink" fontFamily="$mono">
                           {row.axis}
                         </Text>
@@ -1074,20 +1090,23 @@ export function ModelsTab({
                             bg="$raised"
                             items="center"
                             gap="$1"
+                            flexWrap="wrap"
+                            maxW="100%"
+                            minW={0}
                           >
                             <Database
                               size={11}
                               color={row.coverage.decontamVerified ? 'var(--state-success)' : 'var(--muted-foreground)'}
                               aria-hidden
                             />
-                            <Text fontSize="$1" fontFamily="$mono" color="$soft">
+                            <Text fontSize="$1" fontFamily="$mono" color="$soft" shrink={1}>
                               {`${formatCompactRows(row.coverage.rows)} rows · ${row.coverage.licensePartition}${row.coverage.decontamVerified ? ' · decontam ✓' : ''}`}
                             </Text>
                           </XStack>
                         ) : null}
                       </XStack>
 
-                      <YStack gap="$1.5">
+                      <YStack gap="$1.5" minW={0} maxW="100%">
                         {row.cells.map((cell, ci) => {
                           const entry = pinnedOverlays[ci]
                           if (!entry || hiddenSeries.has(entry.key)) return null
@@ -1095,15 +1114,15 @@ export function ModelsTab({
                           const barWidth: `${number}%` =
                             cell.score !== null ? `${Math.max(1, Math.min(100, cell.score))}%` : '0%'
                           return (
-                            <YStack key={entry.key} gap={3}>
-                              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-                                <XStack items="center" gap="$1.5" flex={1} minW={120}>
+                            <YStack key={entry.key} gap={3} minW={0} maxW="100%">
+                              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" minW={0} maxW="100%">
+                                <XStack items="center" gap="$1.5" flex={1} flexBasis={120} minW={0} maxW="100%">
                                   <YStack width={7} height={7} rounded={999} bg={color} shrink={0} aria-hidden />
                                   <Text fontSize="$1" color="$soft" numberOfLines={1}>
                                     {entry.shortLabel}
                                   </Text>
                                 </XStack>
-                                <XStack items="center" gap="$2" flexWrap="wrap">
+                                <XStack items="center" gap="$2" flexWrap="wrap" minW={0} maxW="100%">
                                   {cell.n !== null && cell.of !== null ? (
                                     <Text fontSize="$1" fontFamily="$mono" color="$quiet">
                                       {`${cell.n}/${cell.of}`}
@@ -1189,9 +1208,11 @@ export function ModelsTab({
           borderColor="$edge"
           bg="$panel"
           gap="$3"
+          minW={0}
+          maxW="100%"
         >
-          <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-            <YStack gap={2}>
+          <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" minW={0} maxW="100%">
+            <YStack gap={2} flex={1} flexBasis={220} minW={0} maxW="100%">
               <Text fontSize="$3" fontWeight="600" color="$ink">
                 {t('Weight Sync Matrix')}
               </Text>
@@ -1199,7 +1220,7 @@ export function ModelsTab({
                 {t('Live checkpoint parity across observed weight formats and fleet nodes. Select any cell to inspect SHA status or dispatch a live eval.')}
               </Text>
             </YStack>
-            <XStack items="center" gap="$3" flexWrap="wrap">
+            <XStack items="center" gap="$3" flexWrap="wrap" maxW="100%">
               {(
                 [
                   ['synced_evaluated', t('Synced')],

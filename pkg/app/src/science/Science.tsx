@@ -835,9 +835,12 @@ export function Science({
           machines={machines}
           runs={runs}
           studies={studies}
+          hypotheses={hypotheses}
           expectedRuns={expectedRuns}
           sciencePrograms={sciencePrograms}
+          activities={activities}
           onNavigateTab={navigateTab}
+          onNavigate={navigateTo}
           onInspectExperiment={(exp) => {
             setInspectExp(exp)
             navigateTab('studies')
