@@ -1241,3 +1241,481 @@ export function compatibleMachinesForFormat(
   const matched = online.filter((m) => m.backends.some((b) => b.toUpperCase() === wantBackend))
   return matched.length > 0 ? matched.map((m) => m.id) : online.map((m) => m.id)
 }
+
+// ── Live Tooling Efficiency Pareto Frontier (`pass@1` vs cost) ───────────────
+
+export type ParetoCostMetric = 'tokens' | 'wall_s'
+
+export interface ToolingParetoPoint {
+  id: string
+  runId: string
+  label: string
+  shortLabel: string
+  toolkit: string
+  arm: string
+  harness: string
+  system: string
+  version: string
+  benchmark: string
+  truthTier: TruthTier
+  passAt1Pct: number
+  n: number | null
+  of: number | null
+  ci95: [number, number] | null
+  tokensPerSolved: number | null
+  totalTokens: number | null
+  tokensBasis: 'per_solved' | 'total_tokens' | null
+  wallSPerSolved: number | null
+  totalWallS: number | null
+  wallBasis: 'per_solved' | 'total_wall_s' | null
+  toolSchemaBytes: number | null
+  paretoTokens: boolean
+  paretoWall: boolean
+  time: number
+}
+
+export interface ToolingParetoResult {
+  points: ToolingParetoPoint[]
+  tokensFrontier: ToolingParetoPoint[]
+  wallFrontier: ToolingParetoPoint[]
+  hasTokens: boolean
+  hasWall: boolean
+  benchmarks: string[]
+}
+
+export interface PlacedParetoLabel {
+  id: string
+  x: number
+  y: number
+  anchor: 'start' | 'middle' | 'end'
+  text: string
+  leader: boolean
+}
+
+const PASS_AT_1_METRIC_RE = /^(pass@1|pass_at_1)(_(pct|percent))?$/i
+const TOKENS_PER_SOLVED_RE =
+  /^(tokens_per_solved|tok_per_solved|tokens_per_solve|mean_tokens_per_solved|toks_per_solved)$/i
+const TOTAL_TOKENS_RE = /^(total_tokens|tokens_total|total_tok|tokens|sum_tokens)$/i
+const MEAN_TOKENS_RE = /^(mean_tokens|avg_tokens|mean_tokens_per_task|tokens_per_task)$/i
+const WALL_PER_SOLVED_RE =
+  /^(wall_s_per_solved|wall_sec_per_solved|wall_time_per_solved|seconds_per_solved|sec_per_solved|mean_wall_s_per_solved)$/i
+const TOTAL_WALL_S_RE =
+  /^(total_wall_s|wall_s|wall_sec|wall_time_s|elapsed_s|duration_s|total_wall_sec|total_wall_seconds)$/i
+const MEAN_WALL_S_RE = /^(mean_wall_s|avg_wall_s|mean_wall_time_s|wall_s_per_task)$/i
+const SCHEMA_BYTES_RE = /^(tool_schema_bytes|tools_schema_bytes|schema_bytes|tool_def_bytes)$/i
+const SOLVED_COUNT_RE = /^(solved|solved_count|n_solved|num_solved|passed|pass_count)$/i
+
+function extractNoteTag(notes: string | undefined, key: string): string {
+  if (!notes) return ''
+  const re = new RegExp(`\\b${key}\\s*[:=]\\s*([a-z0-9._/@-]+)`, 'i')
+  return re.exec(notes)?.[1]?.trim() ?? ''
+}
+
+function findMeasure(measures: readonly MeasurePoint[] | undefined, re: RegExp): MeasurePoint | undefined {
+  if (!measures || measures.length === 0) return undefined
+  let fallback: MeasurePoint | undefined
+  for (const m of measures) {
+    if (!Number.isFinite(m.value)) continue
+    if (!re.test(m.metric.trim())) continue
+    const cat = (m.category || '').trim()
+    if (!cat || /^(all|overall)$/i.test(cat)) return m
+    if (!fallback) fallback = m
+  }
+  return fallback
+}
+
+function positiveFinite(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null
+}
+
+function nonNegativeFinite(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
+}
+
+/** Format token counts compactly (`14200` → `14.2K`, `1250000` → `1.25M`). */
+export function formatCompactTokens(tokens: number | null | undefined): string {
+  if (tokens === null || tokens === undefined || !Number.isFinite(tokens) || tokens < 0) return '—'
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  return String(Math.round(tokens))
+}
+
+/** Format wall-clock seconds compactly (`12.4` → `12.4s`, `125` → `2m 5s`). */
+export function formatWallSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '—'
+  if (seconds >= 3600) {
+    const h = Math.floor(seconds / 3600)
+    const m = Math.round((seconds % 3600) / 60)
+    return m > 0 ? `${h}h ${m}m` : `${h}h`
+  }
+  if (seconds >= 120) {
+    const m = Math.floor(seconds / 60)
+    const s = Math.round(seconds % 60)
+    return s > 0 ? `${m}m ${s}s` : `${m}m`
+  }
+  if (seconds >= 10) return `${seconds.toFixed(1).replace(/\.0$/, '')}s`
+  return `${seconds.toFixed(2).replace(/\.?0+$/, '')}s`
+}
+
+/** Format tool schema byte budgets compactly (`4800` → `4.7 KB`, `512` → `512 B`). */
+export function formatSchemaBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`
+  return `${Math.round(bytes)} B`
+}
+
+/**
+ * Exact non-dominated Pareto frontier for maximizing `getY` (pass@1 %) and
+ * minimizing `getX` (tokens/solved or wall_s/solved).
+ * Point `a` dominates `b` iff `a.y >= b.y`, `a.x <= b.x`, and strictly better on ≥1 axis.
+ * Returns non-dominated items sorted ascending by X (lowest cost → highest cost).
+ */
+export function computeParetoFrontier<T>(
+  items: readonly T[],
+  getY: (item: T) => number | null,
+  getX: (item: T) => number | null,
+): T[] {
+  const valid: Array<{ item: T; x: number; y: number }> = []
+  for (const item of items) {
+    const x = getX(item)
+    const y = getY(item)
+    if (x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y) && x > 0) {
+      valid.push({ item, x, y })
+    }
+  }
+  const frontier = valid.filter((p) => {
+    for (const other of valid) {
+      if (other === p) continue
+      if (other.y >= p.y && other.x <= p.x && (other.y > p.y || other.x < p.x)) {
+        return false
+      }
+    }
+    return true
+  })
+  frontier.sort((a, b) => (a.x !== b.x ? a.x - b.x : b.y - a.y))
+  return frontier.map((f) => f.item)
+}
+
+/**
+ * Extract live tooling/harness ablation runs from `/v1/research/runs` and compute
+ * exact non-dominated Pareto frontiers for (`pass@1` ↑, `tokens/solved` ↓) and
+ * (`pass@1` ↑, `wall_s/solved` ↓). Strictly excludes retracted, superseded,
+ * non-canonical, dataset, and incomplete runs.
+ */
+export function buildToolingPareto(runs: readonly RunRecord[]): ToolingParetoResult {
+  const deduped = new Map<string, ToolingParetoPoint>()
+
+  for (const r of runs) {
+    if (withdrawnRun(r)) continue
+    if ((r.kind || '').trim().toLowerCase() === 'dataset') continue
+    const comp = (r.completion || '').trim()
+    if (comp && !COMPLETE_RE.test(comp)) continue
+    if (r.questions != null && r.questions > 0 && r.answered != null && r.answered !== r.questions) continue
+    if (r.measures?.some((m) => (m.metric === 'unknown_excluded' || m.metric === 'ranking_disabled') && m.value !== 0)) {
+      continue
+    }
+
+    const passMeasure = findMeasure(r.measures, PASS_AT_1_METRIC_RE) ?? findMeasure(r.measures, SCORE_METRIC_RE)
+    const passAt1Pct = passMeasure ? normalizeMeasureScore(passMeasure) : null
+    if (passAt1Pct === null) continue
+
+    const nVal = typeof passMeasure?.n === 'number' && Number.isFinite(passMeasure.n) ? passMeasure.n : null
+    const ofVal =
+      typeof passMeasure?.of === 'number' && Number.isFinite(passMeasure.of)
+        ? passMeasure.of
+        : typeof r.questions === 'number' && Number.isFinite(r.questions)
+          ? r.questions
+          : null
+    const ci95 = passMeasure ? extractMeasureCi({ ...passMeasure, n: nVal, of: ofVal }) : null
+
+    const solvedMeasure = findMeasure(r.measures, SOLVED_COUNT_RE)
+    let solvedCount: number | null = null
+    if (nVal !== null && nVal >= 0) {
+      solvedCount = nVal
+    } else if (solvedMeasure && Number.isFinite(solvedMeasure.value) && solvedMeasure.value >= 0) {
+      solvedCount = solvedMeasure.value
+    } else if (ofVal !== null && ofVal > 0) {
+      solvedCount = (passAt1Pct / 100) * ofVal
+    }
+
+    const toolkit = (r.toolkit || extractNoteTag(r.notes, 'toolkit')).trim()
+    const arm = (r.arm || extractNoteTag(r.notes, 'arm')).trim()
+    const harness = (r.harness || extractNoteTag(r.notes, 'harness')).trim()
+
+    const schemaBytesDirect = nonNegativeFinite(r.tool_schema_bytes)
+    const schemaMeasure = findMeasure(r.measures, SCHEMA_BYTES_RE)
+    const toolSchemaBytes =
+      schemaBytesDirect ?? (schemaMeasure ? nonNegativeFinite(schemaMeasure.value) : null)
+
+    const directTokPerSolved =
+      positiveFinite(r.tokens_per_solved) ?? positiveFinite(findMeasure(r.measures, TOKENS_PER_SOLVED_RE)?.value)
+    const totalTokens =
+      positiveFinite(r.total_tokens) ?? positiveFinite(findMeasure(r.measures, TOTAL_TOKENS_RE)?.value)
+    const meanTokens = positiveFinite(findMeasure(r.measures, MEAN_TOKENS_RE)?.value)
+
+    let tokensPerSolved: number | null = null
+    let tokensBasis: ToolingParetoPoint['tokensBasis'] = null
+    if (directTokPerSolved !== null) {
+      tokensPerSolved = Math.round(directTokPerSolved * 10) / 10
+      tokensBasis = 'per_solved'
+    } else if (totalTokens !== null) {
+      if (solvedCount !== null && solvedCount > 0) {
+        tokensPerSolved = Math.round((totalTokens / solvedCount) * 10) / 10
+        tokensBasis = 'per_solved'
+      } else if (solvedCount === null && passAt1Pct > 0) {
+        tokensPerSolved = Math.round(totalTokens * 10) / 10
+        tokensBasis = 'total_tokens'
+      }
+    } else if (meanTokens !== null && passAt1Pct > 0) {
+      tokensPerSolved = Math.round((meanTokens / (passAt1Pct / 100)) * 10) / 10
+      tokensBasis = 'per_solved'
+    }
+
+    const directWallPerSolved =
+      positiveFinite(r.wall_s_per_solved) ?? positiveFinite(findMeasure(r.measures, WALL_PER_SOLVED_RE)?.value)
+    const explicitTotalWall =
+      positiveFinite(r.total_wall_s) ?? positiveFinite(findMeasure(r.measures, TOTAL_WALL_S_RE)?.value)
+    const meanWall = positiveFinite(findMeasure(r.measures, MEAN_WALL_S_RE)?.value)
+    const hasExplicitToolingSignal = Boolean(
+      toolkit ||
+        arm ||
+        harness ||
+        toolSchemaBytes !== null ||
+        tokensPerSolved !== null ||
+        totalTokens !== null ||
+        directWallPerSolved !== null ||
+        explicitTotalWall !== null ||
+        meanWall !== null,
+    )
+    const durationWall =
+      hasExplicitToolingSignal && typeof r.duration_ms === 'number' && Number.isFinite(r.duration_ms) && r.duration_ms > 0
+        ? r.duration_ms / 1000
+        : null
+    const totalWallS = explicitTotalWall ?? durationWall
+
+    let wallSPerSolved: number | null = null
+    let wallBasis: ToolingParetoPoint['wallBasis'] = null
+    if (directWallPerSolved !== null) {
+      wallSPerSolved = Math.round(directWallPerSolved * 100) / 100
+      wallBasis = 'per_solved'
+    } else if (totalWallS !== null) {
+      if (solvedCount !== null && solvedCount > 0) {
+        wallSPerSolved = Math.round((totalWallS / solvedCount) * 100) / 100
+        wallBasis = 'per_solved'
+      } else if (solvedCount === null && passAt1Pct > 0) {
+        wallSPerSolved = Math.round(totalWallS * 100) / 100
+        wallBasis = 'total_wall_s'
+      }
+    } else if (meanWall !== null && passAt1Pct > 0) {
+      wallSPerSolved = Math.round((meanWall / (passAt1Pct / 100)) * 100) / 100
+      wallBasis = 'per_solved'
+    }
+
+    if (tokensPerSolved === null && wallSPerSolved === null) continue
+
+    const system = (r.system || '').trim()
+    const version = (r.version || '').trim()
+    const benchmark = (r.benchmark || '').trim()
+    const profileParts = [toolkit || harness, arm].filter(Boolean)
+    const primaryLabel =
+      profileParts.length > 0
+        ? profileParts.join(' · ')
+        : (r.candidate || version || system || r.id).trim()
+    const shortLabel =
+      primaryLabel.length <= 20 ? primaryLabel : `${primaryLabel.slice(0, 19)}…`
+    const time = Date.parse(r.ended || r.when || '') || 0
+
+    const dedupKey =
+      profileParts.length > 0
+        ? JSON.stringify([r.project || 'default', benchmark, system, version, toolkit, arm, harness])
+        : JSON.stringify([r.project || 'default', benchmark, system, version, r.candidate || '', r.id])
+
+    const point: ToolingParetoPoint = {
+      id: dedupKey,
+      runId: r.id,
+      label: primaryLabel,
+      shortLabel,
+      toolkit,
+      arm,
+      harness,
+      system,
+      version,
+      benchmark,
+      truthTier: classifyTruthTier(r),
+      passAt1Pct,
+      n: nVal,
+      of: ofVal,
+      ci95,
+      tokensPerSolved,
+      totalTokens,
+      tokensBasis,
+      wallSPerSolved,
+      totalWallS,
+      wallBasis,
+      toolSchemaBytes,
+      paretoTokens: false,
+      paretoWall: false,
+      time,
+    }
+
+    const prior = deduped.get(dedupKey)
+    if (!prior || time > prior.time || (time === prior.time && r.id > prior.runId)) {
+      deduped.set(dedupKey, point)
+    }
+  }
+
+  const points = [...deduped.values()]
+  const tokensFrontier = computeParetoFrontier(
+    points,
+    (p) => p.passAt1Pct,
+    (p) => p.tokensPerSolved,
+  )
+  const wallFrontier = computeParetoFrontier(
+    points,
+    (p) => p.passAt1Pct,
+    (p) => p.wallSPerSolved,
+  )
+
+  const tokSet = new Set(tokensFrontier.map((p) => p.id))
+  const wallSet = new Set(wallFrontier.map((p) => p.id))
+  for (const p of points) {
+    p.paretoTokens = tokSet.has(p.id)
+    p.paretoWall = wallSet.has(p.id)
+  }
+
+  points.sort((a, b) => {
+    const aOpt = a.paretoTokens || a.paretoWall ? 0 : 1
+    const bOpt = b.paretoTokens || b.paretoWall ? 0 : 1
+    if (aOpt !== bOpt) return aOpt - bOpt
+    if (b.passAt1Pct !== a.passAt1Pct) return b.passAt1Pct - a.passAt1Pct
+    const aCost = a.tokensPerSolved ?? a.wallSPerSolved ?? Infinity
+    const bCost = b.tokensPerSolved ?? b.wallSPerSolved ?? Infinity
+    if (aCost !== bCost) return aCost - bCost
+    return a.label.localeCompare(b.label)
+  })
+
+  const benchmarks = [...new Set(points.map((p) => p.benchmark).filter(Boolean))].sort()
+
+  return {
+    points,
+    tokensFrontier,
+    wallFrontier,
+    hasTokens: points.some((p) => p.tokensPerSolved !== null),
+    hasWall: points.some((p) => p.wallSPerSolved !== null),
+    benchmarks,
+  }
+}
+
+/**
+ * Deterministic collision-avoiding SVG label placement for scatter plots.
+ * Prioritizes Pareto-optimal points first and avoids overlapping both
+ * previously placed labels and scatter markers within the chart viewport.
+ */
+export function placeParetoLabels(
+  markers: readonly { id: string; cx: number; cy: number; text: string; priority: number }[],
+  bounds: { left: number; right: number; top: number; bottom: number },
+): PlacedParetoLabel[] {
+  const ordered = [...markers].sort((a, b) => a.priority - b.priority || a.cy - b.cy || a.cx - b.cx)
+  const placedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  const results: PlacedParetoLabel[] = []
+
+  const candidates: ReadonlyArray<readonly [number, number, 'start' | 'middle' | 'end']> = [
+    [10, -8, 'start'],
+    [-10, -8, 'end'],
+    [10, 15, 'start'],
+    [-10, 15, 'end'],
+    [0, -14, 'middle'],
+    [0, 19, 'middle'],
+    [13, 4, 'start'],
+    [-13, 4, 'end'],
+    [10, -23, 'start'],
+    [-10, -23, 'end'],
+    [10, 28, 'start'],
+    [-10, 28, 'end'],
+    [0, -28, 'middle'],
+    [0, 32, 'middle'],
+  ]
+
+  const rectFor = (x: number, y: number, w: number, h: number, anchor: 'start' | 'middle' | 'end') => {
+    const x0 = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2
+    return { x0, y0: y - h + 2, x1: x0 + w, y1: y + 2 }
+  }
+
+  const overlapArea = (
+    a: { x0: number; y0: number; x1: number; y1: number },
+    b: { x0: number; y0: number; x1: number; y1: number },
+  ): number => {
+    const ox = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0))
+    const oy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
+    return ox * oy
+  }
+
+  for (const m of ordered) {
+    const w = Math.min(126, Math.max(36, m.text.length * 6.1 + 6))
+    const h = 13
+
+    let best: {
+      x: number
+      y: number
+      anchor: 'start' | 'middle' | 'end'
+      rect: { x0: number; y0: number; x1: number; y1: number }
+      penalty: number
+    } | null = null
+
+    for (const [dx, dy, anchor] of candidates) {
+      let x = m.cx + dx
+      let y = m.cy + dy
+      let rect = rectFor(x, y, w, h, anchor)
+
+      // Clamp within SVG chart bounds
+      if (rect.x0 < bounds.left + 2) {
+        const shift = bounds.left + 2 - rect.x0
+        x += shift
+        rect = { ...rect, x0: rect.x0 + shift, x1: rect.x1 + shift }
+      } else if (rect.x1 > bounds.right - 2) {
+        const shift = rect.x1 - (bounds.right - 2)
+        x -= shift
+        rect = { ...rect, x0: rect.x0 - shift, x1: rect.x1 - shift }
+      }
+      if (rect.y0 < bounds.top + 2) {
+        const shift = bounds.top + 2 - rect.y0
+        y += shift
+        rect = { ...rect, y0: rect.y0 + shift, y1: rect.y1 + shift }
+      } else if (rect.y1 > bounds.bottom - 2) {
+        const shift = rect.y1 - (bounds.bottom - 2)
+        y -= shift
+        rect = { ...rect, y0: rect.y0 - shift, y1: rect.y1 - shift }
+      }
+
+      let penalty = 0
+      for (const prev of placedRects) {
+        penalty += overlapArea(rect, prev) * 4
+      }
+      for (const pt of markers) {
+        const ptRect = { x0: pt.cx - 8, y0: pt.cy - 8, x1: pt.cx + 8, y1: pt.cy + 8 }
+        penalty += overlapArea(rect, ptRect) * 2
+      }
+      // Small tie-breaker preferring proximity to the marker
+      penalty += Math.hypot(x - m.cx, y - m.cy) * 0.02
+
+      if (!best || penalty < best.penalty) {
+        best = { x, y, anchor, rect, penalty }
+        if (penalty < 0.6) break
+      }
+    }
+
+    const chosen = best!
+    placedRects.push(chosen.rect)
+    results.push({
+      id: m.id,
+      x: Math.round(chosen.x * 10) / 10,
+      y: Math.round(chosen.y * 10) / 10,
+      anchor: chosen.anchor,
+      text: m.text,
+      leader: Math.hypot(chosen.x - m.cx, chosen.y - m.cy) > 18,
+    })
+  }
+
+  return results
+}

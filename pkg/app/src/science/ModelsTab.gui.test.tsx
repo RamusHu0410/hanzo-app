@@ -235,8 +235,116 @@ describe('ModelsTab native @hanzo/gui experience (all 5 UI states)', () => {
       await new Promise((r) => setTimeout(r, 40))
       expect(dispatchedCalls).toHaveLength(1)
       expect(document.querySelector('[data-slot="sync-drawer-notice"]')?.textContent).toContain('job-sync-eval-1')
+
+      // 6. With no tooling-ablation runs, Tooling Efficiency Pareto renders an honest empty state (zero fake points)
+      expect(document.querySelector('[data-slot="tooling-pareto-empty"]')).not.toBeNull()
+      expect(document.querySelector('[data-slot="tooling-pareto-svg"]')).toBeNull()
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+
+  test('renders live Tooling Efficiency Pareto scatter, frontier toggle (tokens/solved <-> wall_s/solved), and summary table without retracted runs', async () => {
+    const runs: RunRecord[] = [
+      makeEvalRun({
+        id: 'pareto-lean',
+        benchmark: 'terminal_bench',
+        toolkit: 'hanzo-min',
+        arm: 'shell-only',
+        tool_schema_bytes: 1200,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.62, n: 31, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 10_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 18 },
+        ],
+      }),
+      makeEvalRun({
+        id: 'pareto-rich',
+        benchmark: 'terminal_bench',
+        toolkit: 'hanzo-mcp',
+        arm: 'curated-12',
+        tool_schema_bytes: 6400,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.78, n: 39, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 24_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 42 },
+        ],
+      }),
+      makeEvalRun({
+        id: 'pareto-dominated',
+        benchmark: 'terminal_bench',
+        toolkit: 'hanzo-mcp',
+        arm: 'all-88-tools',
+        tool_schema_bytes: 48_000,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.70, n: 35, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 35_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 55 },
+        ],
+      }),
+      makeEvalRun({
+        id: 'pareto-fast',
+        benchmark: 'terminal_bench',
+        toolkit: 'hanzo-fast',
+        arm: 'parallel-exec',
+        tool_schema_bytes: 2800,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.62, n: 31, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 14_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 11 },
+        ],
+      }),
+      makeEvalRun({
+        id: 'pareto-retracted',
+        benchmark: 'terminal_bench',
+        toolkit: 'ghost',
+        arm: 'retracted',
+        retracted: true,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.99, n: 50, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 100 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 1 },
+        ],
+      }),
+    ]
+
+    at = await mount()
+    await at.draw(createElement(ModelsTab, { runs }))
+
+    expect(document.querySelector('[data-slot="tooling-pareto-empty"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tooling-pareto-svg"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="pareto-frontier-line"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="pareto-row-pareto-retracted"]')).toBeNull()
+
+    // On tokens/solved: pareto-lean and pareto-rich are Pareto-optimal (2 optimal, 2 dominated)
+    expect(document.querySelectorAll('[data-slot="pareto-point-optimal"]')).toHaveLength(2)
+    expect(document.querySelectorAll('[data-slot="pareto-point-dominated"]')).toHaveLength(2)
+    expect(
+      document.querySelector('[data-slot="pareto-row-pareto-lean"] [data-slot="pareto-optimal-badge"]'),
+    ).not.toBeNull()
+    expect(
+      document.querySelector('[data-slot="pareto-row-pareto-fast"] [data-slot="pareto-optimal-badge"]'),
+    ).toBeNull()
+
+    const tableText = document.querySelector('[data-slot="tooling-pareto-table"]')?.textContent ?? ''
+    expect(tableText).toContain('6.3 KB')
+    expect(tableText).toContain('24K')
+
+    // Switch X-axis to wall_s/solved -> pareto-fast becomes Pareto-optimal and pareto-lean becomes dominated
+    await tap(document.querySelector('[data-slot="pareto-axis-wall"]')!)
+    expect(
+      document.querySelector('[data-slot="pareto-row-pareto-fast"] [data-slot="pareto-optimal-badge"]'),
+    ).not.toBeNull()
+    expect(
+      document.querySelector('[data-slot="pareto-row-pareto-lean"] [data-slot="pareto-optimal-badge"]'),
+    ).toBeNull()
   })
 })

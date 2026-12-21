@@ -4,19 +4,25 @@ import {
   buildComparisonRows,
   buildDatasetCoverage,
   buildModelZoo,
+  buildToolingPareto,
   buildWeightSyncMatrix,
   classifyTruthTier,
   collectAxes,
   compareProtocolSignatures,
   compatibleMachinesForFormat,
+  computeParetoFrontier,
   discoverLiveFacets,
   discoverSubDomains,
   extractCheckpointSha,
   extractCheckpointVariation,
   formatCompactRows,
+  formatCompactTokens,
+  formatSchemaBytes,
+  formatWallSeconds,
   inferModelFamily,
   inferWeightFormat,
   matchDatasetCoverage,
+  placeParetoLabels,
   wilsonCi95,
 } from './modelZoo'
 import type { RunRecord, ServedModelInventoryItem } from './types'
@@ -284,5 +290,168 @@ describe('modelZoo pure data layer', () => {
       'MLX-8bit',
     )
     expect(compat).toEqual(['node-mac-1'])
+  })
+
+  test('buildToolingPareto computes exact non-dominated frontiers for tokens/solved and wall_s/solved, excludes retracted runs, and yields honest empty state', () => {
+    // 1. Empty / non-tooling runs produce zero points (never fake data)
+    expect(buildToolingPareto([]).points).toEqual([])
+    expect(
+      buildToolingPareto([
+        makeRun({
+          id: 'plain-eval',
+          duration_ms: 42_000,
+          measures: [{ category: 'all', metric: 'accuracy', value: 0.75, n: 15, of: 20 }],
+        }),
+      ]).points,
+    ).toEqual([])
+
+    // 2. Mixed tooling arms: test strict Pareto dominance on tokens vs wall_s, derivation from totals, and retracted exclusion
+    const toolingRuns: RunRecord[] = [
+      // Arm A: lean shell — low tokens (10k/solved), medium pass@1 (62%), fast wall (18s/solved) -> Pareto-optimal on BOTH
+      makeRun({
+        id: 'arm-lean',
+        benchmark: 'terminal_bench',
+        system: 'zen7',
+        version: 'v2l-evo-bf16',
+        toolkit: 'hanzo-min',
+        arm: 'shell-only',
+        tool_schema_bytes: 1200,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.62, n: 31, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 10_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 18 },
+        ],
+      }),
+      // Arm B: rich MCP — high pass@1 (78%), higher tokens (24k/solved), slower wall (42s/solved) -> Pareto-optimal on BOTH
+      makeRun({
+        id: 'arm-rich',
+        benchmark: 'terminal_bench',
+        system: 'zen7',
+        version: 'v2l-evo-bf16',
+        toolkit: 'hanzo-mcp',
+        arm: 'curated-12',
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.78, n: 39, of: 50 },
+          { category: 'all', metric: 'total_tokens', value: 936_000 }, // 936_000 / 39 = 24_000 tokens/solved
+          { category: 'all', metric: 'total_wall_s', value: 1638 }, // 1638 / 39 = 42s/solved
+          { category: 'all', metric: 'tool_schema_bytes', value: 6400 },
+        ],
+      }),
+      // Arm C: bloated MCP — strictly dominated by Arm B (lower pass@1 70%, higher tokens 35k, higher wall 55s)
+      makeRun({
+        id: 'arm-bloated',
+        benchmark: 'terminal_bench',
+        system: 'zen7',
+        version: 'v2l-evo-bf16',
+        toolkit: 'hanzo-mcp',
+        arm: 'all-88-tools',
+        tool_schema_bytes: 48_000,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.70, n: 35, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 35_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 55 },
+        ],
+      }),
+      // Arm D: fast parallel — dominated on tokens by Arm A (same 62% pass@1, 14k tokens), BUT Pareto-optimal on wall_s (11s < 18s)!
+      makeRun({
+        id: 'arm-fast-parallel',
+        benchmark: 'terminal_bench',
+        system: 'zen7',
+        version: 'v2l-evo-bf16',
+        toolkit: 'hanzo-fast',
+        arm: 'parallel-exec',
+        tool_schema_bytes: 2800,
+        questions: 50,
+        answered: 50,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.62, n: 31, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 14_000 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 11 },
+        ],
+      }),
+      // Arm Retracted: impossibly good numbers, MUST be strictly excluded
+      makeRun({
+        id: 'arm-retracted',
+        benchmark: 'terminal_bench',
+        toolkit: 'fake-opt',
+        arm: 'retracted-arm',
+        retracted: true,
+        measures: [
+          { category: 'all', metric: 'pass_at_1', value: 0.99, n: 50, of: 50 },
+          { category: 'all', metric: 'tokens_per_solved', value: 500 },
+          { category: 'all', metric: 'wall_s_per_solved', value: 1 },
+        ],
+      }),
+    ]
+
+    const res = buildToolingPareto(toolingRuns)
+    expect(res.points).toHaveLength(4)
+    expect(res.points.some((p) => p.runId === 'arm-retracted')).toBe(false)
+    expect(res.hasTokens).toBe(true)
+    expect(res.hasWall).toBe(true)
+
+    // Tokens frontier: arm-lean (10k, 62%) -> arm-rich (24k, 78%); arm-fast-parallel (14k, 62%) and arm-bloated (35k, 70%) are dominated
+    expect(res.tokensFrontier.map((p) => p.runId)).toEqual(['arm-lean', 'arm-rich'])
+    // Wall_s frontier: arm-fast-parallel (11s, 62%) -> arm-rich (42s, 78%); arm-lean (18s, 62%) is dominated by arm-fast-parallel on wall_s!
+    expect(res.wallFrontier.map((p) => p.runId)).toEqual(['arm-fast-parallel', 'arm-rich'])
+
+    const rich = res.points.find((p) => p.runId === 'arm-rich')!
+    expect(rich.tokensPerSolved).toBe(24_000)
+    expect(rich.wallSPerSolved).toBe(42)
+    expect(rich.toolSchemaBytes).toBe(6400)
+    expect(rich.paretoTokens).toBe(true)
+    expect(rich.paretoWall).toBe(true)
+
+    const fast = res.points.find((p) => p.runId === 'arm-fast-parallel')!
+    expect(fast.paretoTokens).toBe(false)
+    expect(fast.paretoWall).toBe(true)
+
+    const bloated = res.points.find((p) => p.runId === 'arm-bloated')!
+    expect(bloated.paretoTokens).toBe(false)
+    expect(bloated.paretoWall).toBe(false)
+
+    // Exact tie preservation in computeParetoFrontier
+    const tied = computeParetoFrontier(
+      [
+        { id: 't1', y: 70, x: 1000 },
+        { id: 't2', y: 70, x: 1000 },
+        { id: 'dom', y: 69, x: 1000 },
+      ],
+      (p) => p.y,
+      (p) => p.x,
+    )
+    expect(tied.map((p) => p.id)).toEqual(['t1', 't2'])
+
+    // Formatters & non-overlapping label placement
+    expect(formatCompactTokens(24_000)).toBe('24K')
+    expect(formatCompactTokens(1_250_000)).toBe('1.25M')
+    expect(formatWallSeconds(18)).toBe('18s')
+    expect(formatWallSeconds(125)).toBe('2m 5s')
+    expect(formatSchemaBytes(6400)).toBe('6.3 KB')
+
+    const labels = placeParetoLabels(
+      [
+        { id: 'a', cx: 120, cy: 100, text: 'hanzo-min · shell', priority: 0 },
+        { id: 'b', cx: 122, cy: 101, text: 'hanzo-fast · par', priority: 0 },
+        { id: 'c', cx: 124, cy: 103, text: 'hanzo-mcp · full', priority: 1 },
+      ],
+      { left: 56, right: 536, top: 20, bottom: 258 },
+    )
+    expect(labels).toHaveLength(3)
+    for (const l of labels) {
+      expect(l.x).toBeGreaterThanOrEqual(56)
+      expect(l.x).toBeLessThanOrEqual(536)
+      expect(l.y).toBeGreaterThanOrEqual(20)
+      expect(l.y).toBeLessThanOrEqual(258)
+    }
+    // Labels for tightly clustered points must be placed at distinct coordinates
+    const coords = new Set(labels.map((l) => `${l.x},${l.y}`))
+    expect(coords.size).toBe(3)
   })
 })

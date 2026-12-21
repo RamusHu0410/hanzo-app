@@ -464,6 +464,14 @@ function parseRunMetadata(r: Record<string, unknown>): Pick<
   | 'sealed'
   | 'retracted'
   | 'superseded'
+  | 'toolkit'
+  | 'arm'
+  | 'harness'
+  | 'tool_schema_bytes'
+  | 'tokens_per_solved'
+  | 'total_tokens'
+  | 'wall_s_per_solved'
+  | 'total_wall_s'
 > {
   const candidate = asStr(r.candidate) || undefined
   const checkpoint_sha256 = asStr(r.checkpoint_sha256) || undefined
@@ -491,6 +499,19 @@ function parseRunMetadata(r: Record<string, unknown>): Pick<
   const sealed = r.sealed === true ? true : undefined
   const retracted = r.retracted === true ? true : undefined
   const superseded = r.superseded === true ? true : undefined
+  const toolkit = asStr(r.toolkit) || undefined
+  const arm = asStr(r.arm) || undefined
+  const harness = asStr(r.harness) || undefined
+  const tool_schema_bytes =
+    typeof r.tool_schema_bytes === 'number' && Number.isFinite(r.tool_schema_bytes) ? r.tool_schema_bytes : undefined
+  const tokens_per_solved =
+    typeof r.tokens_per_solved === 'number' && Number.isFinite(r.tokens_per_solved) ? r.tokens_per_solved : undefined
+  const total_tokens =
+    typeof r.total_tokens === 'number' && Number.isFinite(r.total_tokens) ? r.total_tokens : undefined
+  const wall_s_per_solved =
+    typeof r.wall_s_per_solved === 'number' && Number.isFinite(r.wall_s_per_solved) ? r.wall_s_per_solved : undefined
+  const total_wall_s =
+    typeof r.total_wall_s === 'number' && Number.isFinite(r.total_wall_s) ? r.total_wall_s : undefined
   return {
     ...(candidate ? { candidate } : {}),
     ...(checkpoint_sha256 ? { checkpoint_sha256 } : {}),
@@ -511,6 +532,14 @@ function parseRunMetadata(r: Record<string, unknown>): Pick<
     ...(sealed ? { sealed } : {}),
     ...(retracted ? { retracted } : {}),
     ...(superseded ? { superseded } : {}),
+    ...(toolkit ? { toolkit } : {}),
+    ...(arm ? { arm } : {}),
+    ...(harness ? { harness } : {}),
+    ...(tool_schema_bytes !== undefined ? { tool_schema_bytes } : {}),
+    ...(tokens_per_solved !== undefined ? { tokens_per_solved } : {}),
+    ...(total_tokens !== undefined ? { total_tokens } : {}),
+    ...(wall_s_per_solved !== undefined ? { wall_s_per_solved } : {}),
+    ...(total_wall_s !== undefined ? { total_wall_s } : {}),
   }
 }
 
@@ -1885,7 +1914,7 @@ export async function listLinkedMachines(options: {
   signal?: AbortSignal
 } = {}): Promise<LinkedMachine[]> {
   const [fleetResp, targetsResp] = await Promise.all([
-    requestScienceJson<unknown>('/v1/compute/fleet/workers', { signal: options.signal }).catch(() => ({ workers: [] })),
+    requestScienceJson<unknown>('/v1/fleet/workers', { signal: options.signal }).catch(() => ({ workers: [] })),
     requestScienceJson<unknown>('/v1/agent/targets', { signal: options.signal }).catch(() => ({ targets: [] })),
   ])
 
@@ -2247,7 +2276,7 @@ export async function dispatchResearchActivities(input: DispatchActivityInput): 
   if (device) {
     const host = targets[0] ?? ''
     if (actType !== 'hanzod.run' || targets.length !== 1 || !/^[a-z0-9][a-z0-9._-]*$/.test(host)
-        || ['any', 'gpu-jobs', 'shared'].includes(host)) {
+        || ['any', 'gpu-jobs', 'runs', 'shared'].includes(host)) {
       throw new Error('Select one linked host for a device job.')
     }
     if (!input.command?.trim() || !Number.isSafeInteger(device.memoryGiB) || device.memoryGiB < 1
@@ -2258,7 +2287,8 @@ export async function dispatchResearchActivities(input: DispatchActivityInput): 
   const dispatched: WorkflowActivity[] = []
   for (let idx = 0; idx < targets.length; idx++) {
     const rawTarget = targets[idx]!
-    const isTargeted = rawTarget.toLowerCase() !== 'any' && rawTarget !== 'gpu-jobs'
+    const lowerTarget = rawTarget.toLowerCase()
+    const isTargeted = lowerTarget !== 'any' && lowerTarget !== 'gpu-jobs' && lowerTarget !== 'runs'
     const cleanMachine = isTargeted ? rawTarget.replace(/^gpu:/, '') : 'any'
     const taskQueue = device ? `queue:${cleanMachine}.p3` : resolveTaskQueue(rawTarget)
     const scheduleToCloseTimeout = device ? `${Math.max(60, Math.floor(input.maxComputeSeconds || 1800)) + 300}s` : isTargeted ? '72h' : '24h'
@@ -2558,7 +2588,10 @@ function buildScheduleWireBody(
 ): Record<string, unknown> {
   const ns = (input.namespace ?? GPU_JOBS_NAMESPACE).trim() || GPU_JOBS_NAMESPACE
   const isTargeted = Boolean(
-    singleTarget && singleTarget.toLowerCase() !== 'any' && singleTarget !== 'gpu-jobs',
+    singleTarget &&
+      singleTarget.toLowerCase() !== 'any' &&
+      singleTarget.toLowerCase() !== 'gpu-jobs' &&
+      singleTarget.toLowerCase() !== 'runs',
   )
   const spec: Record<string, unknown> = {}
   if (input.cron?.trim()) spec.cronString = [input.cron.trim()]

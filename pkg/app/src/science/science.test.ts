@@ -648,7 +648,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
           { status: 200 },
         )
       }
-      if (url === 'https://api.hanzo.ai/v1/compute/fleet/workers') {
+      if (url === 'https://api.hanzo.ai/v1/fleet/workers') {
         return new Response(
           JSON.stringify({
             workers: [
@@ -772,6 +772,8 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     const machines = await listLinkedMachines({ localWorker: probe.worker })
     expect(machines.map((m) => m.id)).toEqual(['dgx-hanzod', 'evo'])
     expect(machines.find((m) => m.id === 'evo')?.busy_reason).toBe('gpu_utilization_high')
+    expect(calls.some((c) => c.url === 'https://api.hanzo.ai/v1/fleet/workers')).toBe(true)
+    expect(calls.some((c) => c.url.includes('/v1/compute/fleet'))).toBe(false)
 
     // Multi-machine fan-out (`evo,dgx`)
     const fanout = await dispatchResearchActivities({
@@ -792,7 +794,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
       taskQueue: 'queue:dgx.p3', activityType: 'hanzod.run',
       input: { target_machine: 'dgx', memory_gb: 4, disk_gb: 8, sync_cloud: false },
     })
-    for (const targets of ['any', '', 'gpu-jobs', 'dgx,evo', 'gpu:dgx']) {
+    for (const targets of ['any', '', 'gpu-jobs', 'runs', 'dgx,evo', 'gpu:dgx']) {
       await expect(dispatchResearchActivities({ ...device, targets })).rejects.toThrow('one linked host')
     }
     await expect(dispatchResearchActivities({

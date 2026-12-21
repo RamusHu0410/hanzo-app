@@ -20,6 +20,7 @@ import {
 import {
   deriveMachineLanes,
   filterJobs,
+  formatQueueLabel,
   isCancelablePhase,
   JOB_STATUS_FILTERS,
   lanes,
@@ -169,7 +170,7 @@ function JobRowCard({
               ) : null}
               <XStack px="$1.5" py="$0.5" rounded="$xs" bg="$hover">
                 <Text fontSize="$1" color="$soft" fontFamily="$mono">
-                  {diag.taskQueue}
+                  {formatQueueLabel(diag.taskQueue)}
                 </Text>
               </XStack>
               {diag.workerIdentity ? (
@@ -446,7 +447,7 @@ export function JobLanes({
                 <YStack key={row.id} gap="$0.5" borderTopWidth={1} borderColor="$edge" pt="$2">
                   <Text numberOfLines={1} fontSize="$2" color="$ink">{row.title}</Text>
                   <XStack gap="$1.5" items="center">
-                    <Text fontSize="$1" color="$soft" fontFamily="$mono">{row.host}{row.klass ? `.${row.klass}` : ''}</Text>
+                    <Text fontSize="$1" color="$soft" fontFamily="$mono">{formatQueueLabel(row.host)}{row.klass ? `.${row.klass}` : ''}</Text>
                     {row.flag ? <TriangleAlert size={11} aria-hidden /> : null}
                   </XStack>
                   <Text numberOfLines={3} fontSize="$1" color={lane === 'failed' || row.flag ? '$bad' : '$quiet'}>

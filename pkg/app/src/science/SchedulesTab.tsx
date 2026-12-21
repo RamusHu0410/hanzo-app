@@ -25,6 +25,7 @@ import {
   triggerSchedule,
   updateSchedule,
 } from './api'
+import { formatQueueLabel } from './queue'
 import type { LinkedMachine, ScheduleRecord } from './types'
 
 const INTERVAL_PRESETS = ['30m', '2h', '6h', '12h', '24h'] as const
@@ -239,7 +240,7 @@ export function SchedulesTab({
                   : t('Create Autonomous Research Schedule')}
               </Text>
               <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-                /v1/workflow/namespaces/gpu-jobs/schedules
+                runs · schedules
               </Text>
             </YStack>
           </XStack>
@@ -446,7 +447,7 @@ export function SchedulesTab({
           {schedules.length === 0 ? (
             <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" items="center">
               <Text fontSize="$2" color="$quiet">
-                {t('No recurring schedules registered in namespace gpu-jobs yet.')}
+                {t('No recurring schedules registered in runs yet.')}
               </Text>
             </YStack>
           ) : (
@@ -479,7 +480,7 @@ export function SchedulesTab({
                       </XStack>
                     </XStack>
                     <Text fontSize="$1" color="$soft" fontFamily="$mono">
-                      {cadence} · {s.taskQueue}
+                      {cadence} · {formatQueueLabel(s.taskQueue)}
                     </Text>
                   </XStack>
 

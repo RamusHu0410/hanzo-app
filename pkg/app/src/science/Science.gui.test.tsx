@@ -217,7 +217,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
       if (url.includes('/v1/research/evidence')) {
         return new Response(JSON.stringify({ data: [] }), { status: 200 })
       }
-      if (url.includes('/v1/compute/fleet/workers')) {
+      if (url.includes('/v1/fleet/workers')) {
         return new Response(
           JSON.stringify({
             workers: [

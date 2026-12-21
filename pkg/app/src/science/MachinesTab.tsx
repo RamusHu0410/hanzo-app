@@ -34,6 +34,7 @@ import type {
 } from './types'
 import {
   filterJobs,
+  formatQueueLabel,
   isCancelablePhase,
   JOB_STATUS_FILTERS,
   jobDiagnostics,
@@ -256,7 +257,7 @@ export function MachinesTab({
       for (const act of dispatched) onActivityUpdated(act)
       if (dispatched[0]) setInspectedJobId(dispatched[0].activityId)
       setNotice(
-        `Dispatched ${dispatched.length} job(s) (${dispatched.map((d) => `${d.activityId} → ${d.taskQueue}`).join(', ')})`,
+        `Dispatched ${dispatched.length} job(s) (${dispatched.map((d) => `${d.activityId} → ${formatQueueLabel(d.taskQueue)}`).join(', ')})`,
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -436,7 +437,7 @@ export function MachinesTab({
             </Text>
           </XStack>
           <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-            /v1/compute/fleet/workers
+            /v1/fleet/workers
           </Text>
         </XStack>
 
@@ -624,7 +625,7 @@ export function MachinesTab({
                 {t('Dispatch Research Job')}
               </Text>
               <Text fontSize="$1" color="$quiet">
-                {t('Route to the shared gpu-jobs queue or target specific online fleet workers.')}
+                {t('Route to the shared runs queue or target specific online fleet workers.')}
               </Text>
             </YStack>
           </XStack>
@@ -659,7 +660,7 @@ export function MachinesTab({
             cursor="pointer"
           >
             <Text fontSize="$1" fontFamily="$mono" color="$ink">
-              any (gpu-jobs)
+              any (runs)
             </Text>
           </XStack>
           {machines.map((m) => (
@@ -877,7 +878,7 @@ export function MachinesTab({
         {activities.length === 0 ? (
           <YStack p="$4" rounded="$3" bg="$sunken" borderWidth={1} borderColor="$edge">
             <Text fontSize="$2" color="$quiet">
-              {t('No activities in gpu-jobs yet.')}
+              {t('No activities in runs yet.')}
             </Text>
           </YStack>
         ) : filteredActivityDiags.length === 0 ? (
@@ -932,7 +933,7 @@ export function MachinesTab({
                       </Text>
                     </XStack>
                     <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-                      {act.taskQueue} · {act.activityType} · #{act.attempt}
+                      {formatQueueLabel(act.taskQueue)} · {act.activityType} · #{act.attempt}
                       {diag.backend ? ` · ${diag.backend}` : ''}
                       {diag.ageMs != null ? ` · ${span(diag.ageMs)}` : ''}
                     </Text>
@@ -992,7 +993,7 @@ export function MachinesTab({
                 </XStack>
 
                 <Text fontSize="$1" color="$soft" fontFamily="$mono">
-                  queue={inspectedJob.taskQueue}
+                  queue={formatQueueLabel(inspectedJob.taskQueue)}
                   {inspectedJob.workerIdentity ? ` · worker=${inspectedJob.workerIdentity}` : ''}
                   {inspectedDiag.backend ? ` · backend=${inspectedDiag.backend}` : ''}
                   {inspectedDiag.ageMs != null ? ` · ${span(inspectedDiag.ageMs)}` : ''}

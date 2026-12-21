@@ -18,6 +18,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  TrendingUp,
   X,
 } from 'lucide-react'
 import { dispatchResearchActivities } from './api'
@@ -25,6 +26,7 @@ import {
   buildComparisonRows,
   buildDatasetCoverage,
   buildModelZoo,
+  buildToolingPareto,
   buildWeightSyncMatrix,
   collectAxes,
   compatibleMachinesForFormat,
@@ -32,14 +34,21 @@ import {
   discoverSubDomains,
   DOMAIN_GROUPS,
   formatCompactRows,
+  formatCompactTokens,
+  formatSchemaBytes,
+  formatWallSeconds,
   MAX_AXES_PER_PAGE,
   MAX_PINNED_OVERLAYS,
   MODEL_FAMILY_LABELS,
+  placeParetoLabels,
   TRUTH_TIER_LABELS,
   type ComparisonAxisRow,
   type DomainGroupId,
   type ModelFamilyFilter,
   type ModelZooEntry,
+  type ParetoCostMetric,
+  type ToolingParetoPoint,
+  type ToolingParetoResult,
   type TruthFilter,
   type TruthTier,
   type WeightFormat,
@@ -246,6 +255,554 @@ function RadarChart({
   )
 }
 
+function ToolingParetoChart({
+  pareto,
+  metric,
+  onMetricChange,
+}: {
+  pareto: ToolingParetoResult
+  metric: ParetoCostMetric
+  onMetricChange: (m: ParetoCostMetric) => void
+}) {
+  const { t } = useI18n()
+
+  const activeMetric: ParetoCostMetric =
+    metric === 'tokens'
+      ? pareto.hasTokens
+        ? 'tokens'
+        : 'wall_s'
+      : pareto.hasWall
+        ? 'wall_s'
+        : 'tokens'
+
+  const plotted = useMemo(
+    () =>
+      pareto.points.filter((p) =>
+        activeMetric === 'tokens' ? p.tokensPerSolved !== null : p.wallSPerSolved !== null,
+      ),
+    [pareto.points, activeMetric],
+  )
+
+  const frontier = activeMetric === 'tokens' ? pareto.tokensFrontier : pareto.wallFrontier
+  const isOptimal = (p: ToolingParetoPoint) => (activeMetric === 'tokens' ? p.paretoTokens : p.paretoWall)
+  const costOf = (p: ToolingParetoPoint) =>
+    activeMetric === 'tokens' ? p.tokensPerSolved! : p.wallSPerSolved!
+  const formatCost = (v: number) =>
+    activeMetric === 'tokens' ? formatCompactTokens(v) : formatWallSeconds(v)
+
+  const svgW = 560
+  const svgH = 300
+  const padL = 56
+  const padR = 24
+  const padT = 20
+  const padB = 42
+  const plotW = svgW - padL - padR
+  const plotH = svgH - padT - padB
+
+  const geometry = useMemo(() => {
+    if (plotted.length === 0) return null
+    const xs = plotted.map((p) => costOf(p))
+    const ys = plotted.map((p) => p.passAt1Pct)
+
+    const rawXMin = Math.min(...xs)
+    const rawXMax = Math.max(...xs)
+    const xSpan = rawXMax - rawXMin
+    const xMin = xSpan > 0 ? Math.max(0, rawXMin - xSpan * 0.12) : Math.max(0, rawXMin * 0.75)
+    const xMax = xSpan > 0 ? rawXMax + xSpan * 0.14 : Math.max(1, rawXMax * 1.25)
+
+    const rawYMin = Math.min(...ys)
+    const rawYMax = Math.max(...ys)
+    const yMin = Math.max(0, Math.floor((rawYMin - 8) / 10) * 10)
+    const yMax = Math.min(100, Math.max(yMin + 20, Math.ceil((rawYMax + 6) / 10) * 10))
+
+    const toX = (val: number) => padL + ((val - xMin) / Math.max(1e-9, xMax - xMin)) * plotW
+    const toY = (val: number) => padT + plotH - ((val - yMin) / Math.max(1e-9, yMax - yMin)) * plotH
+
+    const xTicks = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+      const value = xMin + (xMax - xMin) * frac
+      return { value, x: toX(value) }
+    })
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+      const value = Math.round(yMin + (yMax - yMin) * frac)
+      return { value, y: toY(value) }
+    })
+
+    const markers = plotted.map((p) => ({
+      point: p,
+      cx: toX(costOf(p)),
+      cy: toY(p.passAt1Pct),
+      optimal: isOptimal(p),
+    }))
+
+    const labels = placeParetoLabels(
+      markers.map((m) => ({
+        id: m.point.id,
+        cx: m.cx,
+        cy: m.cy,
+        text: m.point.shortLabel,
+        priority: m.optimal ? 0 : 1,
+      })),
+      { left: padL, right: svgW - padR, top: padT, bottom: svgH - padB },
+    )
+    const labelById = new Map(labels.map((l) => [l.id, l]))
+
+    const frontierLine = frontier
+      .map((p) => `${toX(costOf(p)).toFixed(1)},${toY(p.passAt1Pct).toFixed(1)}`)
+      .join(' ')
+
+    return { xTicks, yTicks, markers, labelById, frontierLine }
+  }, [plotted, frontier, activeMetric])
+
+  const xAxisTitle = activeMetric === 'tokens' ? t('tokens / solved') : t('wall_s / solved')
+
+  return (
+    <YStack
+      data-slot="models-tooling-pareto"
+      p="$4"
+      rounded="$4"
+      borderWidth={1}
+      borderColor="$edge"
+      bg="$panel"
+      gap="$3.5"
+      minW={0}
+      maxW="100%"
+    >
+      <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" minW={0} maxW="100%">
+        <YStack gap={2} flex={1} flexBasis={220} minW={0} maxW="100%">
+          <XStack items="center" gap="$1.5">
+            <TrendingUp size={15} color="var(--state-success)" aria-hidden />
+            <Text fontSize="$3" fontWeight="600" color="$ink">
+              {t('Tooling Efficiency Pareto')}
+            </Text>
+          </XStack>
+          <Text fontSize="$1" color="$quiet" fontFamily="$mono">
+            {pareto.points.length > 0
+              ? t('{profiles} profiles · {optimal} Pareto-optimal · pass@1 vs {axis}', {
+                  profiles: plotted.length,
+                  optimal: frontier.length,
+                  axis: activeMetric === 'tokens' ? 'tokens/solved' : 'wall_s/solved',
+                })
+              : t('Live pass@1 vs tokens/solved & wall_s/solved frontier from /v1/research/runs')}
+          </Text>
+        </YStack>
+
+        {pareto.points.length > 0 ? (
+          <XStack
+            data-slot="pareto-axis-toggle"
+            role="group"
+            aria-label={t('Pareto cost axis')}
+            p={2}
+            rounded="$3"
+            bg="$sunken"
+            borderWidth={1}
+            borderColor="$edge"
+            gap={2}
+            flexWrap="wrap"
+            maxW="100%"
+          >
+            <Button
+              size="xs"
+              variant={activeMetric === 'tokens' ? 'secondary' : 'ghost'}
+              disabled={!pareto.hasTokens}
+              aria-pressed={activeMetric === 'tokens'}
+              data-slot="pareto-axis-tokens"
+              onPress={() => onMetricChange('tokens')}
+            >
+              tokens/solved
+            </Button>
+            <Button
+              size="xs"
+              variant={activeMetric === 'wall_s' ? 'secondary' : 'ghost'}
+              disabled={!pareto.hasWall}
+              aria-pressed={activeMetric === 'wall_s'}
+              data-slot="pareto-axis-wall"
+              onPress={() => onMetricChange('wall_s')}
+            >
+              wall_s/solved
+            </Button>
+          </XStack>
+        ) : null}
+      </XStack>
+
+      {pareto.points.length === 0 ? (
+        <YStack
+          data-slot="tooling-pareto-empty"
+          p="$5"
+          rounded="$3"
+          bg="$sunken"
+          borderWidth={1}
+          borderColor="$edge"
+          items="center"
+          gap="$1.5"
+        >
+          <Text fontSize="$2" fontWeight="600" color="$ink" text="center">
+            {t('No tooling-ablation runs recorded yet')}
+          </Text>
+          <Text fontSize="$1" color="$quiet" text="center" maxW={480}>
+            {t(
+              'Live runs from /v1/research/runs carrying pass@1 with tokens_per_solved / total_tokens or wall_s_per_solved / total_wall_s appear here automatically.',
+            )}
+          </Text>
+        </YStack>
+      ) : (
+        <YStack gap="$3.5" minW={0} maxW="100%">
+          {/* Responsive SVG Pareto Scatter */}
+          {geometry ? (
+            <YStack width="100%" maxW={680} self="center" gap="$1.5" data-slot="tooling-pareto-svg">
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                width="100%"
+                color="var(--ink, currentColor)"
+                role="img"
+                aria-label={t('Tooling efficiency Pareto scatter plotting pass@1 percent against {axis}', {
+                  axis: xAxisTitle,
+                })}
+              >
+                {/* Horizontal gridlines + Y ticks (pass@1 %) */}
+                {geometry.yTicks.map((tk) => (
+                  <g key={`y-${tk.value}`}>
+                    <line
+                      x1={padL}
+                      y1={tk.y}
+                      x2={svgW - padR}
+                      y2={tk.y}
+                      stroke="currentColor"
+                      strokeOpacity={0.12}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={padL - 8}
+                      y={tk.y + 3}
+                      textAnchor="end"
+                      fontSize={9.5}
+                      fill="currentColor"
+                      fillOpacity={0.55}
+                    >
+                      {`${tk.value}%`}
+                    </text>
+                  </g>
+                ))}
+
+                {/* Vertical gridlines + X ticks (cost) */}
+                {geometry.xTicks.map((tk, idx) => (
+                  <g key={`x-${idx}`}>
+                    <line
+                      x1={tk.x}
+                      y1={padT}
+                      x2={tk.x}
+                      y2={svgH - padB}
+                      stroke="currentColor"
+                      strokeOpacity={0.1}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={tk.x}
+                      y={svgH - padB + 15}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fill="currentColor"
+                      fillOpacity={0.55}
+                    >
+                      {formatCost(tk.value)}
+                    </text>
+                  </g>
+                ))}
+
+                {/* Axes border */}
+                <line
+                  x1={padL}
+                  y1={padT}
+                  x2={padL}
+                  y2={svgH - padB}
+                  stroke="currentColor"
+                  strokeOpacity={0.28}
+                  strokeWidth={1}
+                />
+                <line
+                  x1={padL}
+                  y1={svgH - padB}
+                  x2={svgW - padR}
+                  y2={svgH - padB}
+                  stroke="currentColor"
+                  strokeOpacity={0.28}
+                  strokeWidth={1}
+                />
+
+                {/* Axis titles */}
+                <text
+                  x={padL + plotW / 2}
+                  y={svgH - 8}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="currentColor"
+                  fillOpacity={0.65}
+                >
+                  {xAxisTitle}
+                </text>
+                <text
+                  x={14}
+                  y={padT + plotH / 2}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="currentColor"
+                  fillOpacity={0.65}
+                  transform={`rotate(-90 14 ${padT + plotH / 2})`}
+                >
+                  pass@1 (%)
+                </text>
+
+                {/* Pareto frontier polyline (non-dominated envelope) */}
+                {frontier.length >= 2 ? (
+                  <polyline
+                    data-slot="pareto-frontier-line"
+                    points={geometry.frontierLine}
+                    fill="none"
+                    stroke="var(--state-success)"
+                    strokeWidth={2}
+                    strokeDasharray="5 3"
+                    strokeOpacity={0.85}
+                  />
+                ) : null}
+
+                {/* Scatter points (dominated first, Pareto-optimal on top) */}
+                {[...geometry.markers]
+                  .sort((a, b) => Number(a.optimal) - Number(b.optimal))
+                  .map(({ point, cx, cy, optimal }) => {
+                    const lbl = geometry.labelById.get(point.id)
+                    const tooltip = [
+                      point.label,
+                      `pass@1: ${fmtPct(point.passAt1Pct)}`,
+                      point.tokensPerSolved !== null
+                        ? `tokens/solved: ${formatCompactTokens(point.tokensPerSolved)}`
+                        : '',
+                      point.wallSPerSolved !== null
+                        ? `wall_s/solved: ${formatWallSeconds(point.wallSPerSolved)}`
+                        : '',
+                      point.toolSchemaBytes !== null
+                        ? `schema: ${formatSchemaBytes(point.toolSchemaBytes)}`
+                        : '',
+                      optimal ? 'Pareto-optimal' : 'Dominated',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                    return (
+                      <g
+                        key={point.id}
+                        data-slot={optimal ? 'pareto-point-optimal' : 'pareto-point-dominated'}
+                      >
+                        <title>{tooltip}</title>
+                        {lbl?.leader ? (
+                          <line
+                            x1={cx}
+                            y1={cy}
+                            x2={lbl.x}
+                            y2={lbl.y - 3}
+                            stroke="currentColor"
+                            strokeOpacity={0.28}
+                            strokeWidth={0.9}
+                          />
+                        ) : null}
+                        {optimal ? (
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={8.5}
+                            fill="var(--state-success)"
+                            fillOpacity={0.16}
+                            stroke="var(--state-success)"
+                            strokeWidth={1.6}
+                          />
+                        ) : null}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={optimal ? 4.8 : 4.2}
+                          fill={optimal ? 'var(--state-success)' : 'var(--art-tide)'}
+                          fillOpacity={optimal ? 1 : 0.78}
+                          stroke="currentColor"
+                          strokeOpacity={optimal ? 0.12 : 0.25}
+                          strokeWidth={1}
+                        />
+                        {lbl ? (
+                          <text
+                            x={lbl.x}
+                            y={lbl.y}
+                            textAnchor={lbl.anchor}
+                            fontSize={10}
+                            fontWeight={optimal ? 600 : 400}
+                            fill="currentColor"
+                            fillOpacity={optimal ? 0.96 : 0.72}
+                          >
+                            {lbl.text}
+                          </text>
+                        ) : null}
+                      </g>
+                    )
+                  })}
+              </svg>
+
+              <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2" px="$1">
+                <Text fontSize="$1" color="$quiet" fontFamily="$mono">
+                  {t('↖ Better (higher pass@1 · lower cost)')}
+                </Text>
+                <XStack items="center" gap="$3" flexWrap="wrap">
+                  <XStack items="center" gap="$1">
+                    <YStack width={8} height={8} rounded={999} bg="var(--state-success)" aria-hidden />
+                    <Text fontSize="$1" color="$quiet">
+                      {t('Pareto-optimal')}
+                    </Text>
+                  </XStack>
+                  <XStack items="center" gap="$1">
+                    <YStack width={7} height={7} rounded={999} bg="var(--art-tide)" aria-hidden />
+                    <Text fontSize="$1" color="$quiet">
+                      {t('Dominated')}
+                    </Text>
+                  </XStack>
+                </XStack>
+              </XStack>
+            </YStack>
+          ) : null}
+
+          {/* Responsive Summary Table */}
+          <YStack overflowX="auto" width="100%" data-slot="tooling-pareto-table">
+            <YStack minW={540} gap="$1.5">
+              <XStack
+                px="$2.5"
+                py="$1.5"
+                borderBottomWidth={1}
+                borderColor="$edge"
+                items="center"
+                gap="$2"
+              >
+                <YStack flex={2} minW={160}>
+                  <Text fontSize="$1" fontWeight="600" color="$quiet">
+                    {t('Tooling / Arm')}
+                  </Text>
+                </YStack>
+                <YStack width={90} shrink={0}>
+                  <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color="$quiet">
+                    pass@1
+                  </Text>
+                </YStack>
+                <YStack width={104} shrink={0}>
+                  <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color="$quiet">
+                    tokens/solved
+                  </Text>
+                </YStack>
+                <YStack width={96} shrink={0}>
+                  <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color="$quiet">
+                    wall_s/solved
+                  </Text>
+                </YStack>
+                <YStack width={80} shrink={0}>
+                  <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color="$quiet">
+                    schema
+                  </Text>
+                </YStack>
+                <YStack width={86} shrink={0}>
+                  <Text fontSize="$1" fontWeight="600" color="$quiet">
+                    {t('Tier')}
+                  </Text>
+                </YStack>
+              </XStack>
+
+              {pareto.points.map((pt) => {
+                const optimal = isOptimal(pt)
+                return (
+                  <XStack
+                    key={pt.id}
+                    data-slot={`pareto-row-${pt.runId}`}
+                    px="$2.5"
+                    py="$2"
+                    rounded="$3"
+                    borderWidth={1}
+                    borderColor={optimal ? 'var(--border-strong)' : '$edge'}
+                    bg={optimal ? '$raised' : '$sunken'}
+                    items="center"
+                    gap="$2"
+                  >
+                    <YStack flex={2} minW={160} gap={2}>
+                      <XStack items="center" gap="$1.5" flexWrap="wrap">
+                        <Text fontSize="$2" fontWeight="600" color="$ink" numberOfLines={1}>
+                          {pt.label}
+                        </Text>
+                        {optimal ? (
+                          <XStack
+                            px="$1.5"
+                            py={1}
+                            rounded="$2"
+                            bg="$sunken"
+                            borderWidth={1}
+                            borderColor="var(--state-success)"
+                            data-slot="pareto-optimal-badge"
+                          >
+                            <Text fontSize="$1" fontWeight="600" fontFamily="$mono" color="var(--state-success)">
+                              {t('Pareto')}
+                            </Text>
+                          </XStack>
+                        ) : null}
+                      </XStack>
+                      <Text fontSize="$1" fontFamily="$mono" color="$quiet" numberOfLines={1}>
+                        {[pt.system, pt.benchmark].filter(Boolean).join(' · ') || pt.runId}
+                      </Text>
+                    </YStack>
+
+                    <YStack width={90} shrink={0}>
+                      <Text fontSize="$2" fontWeight="600" fontFamily="$mono" color="$ink">
+                        {fmtPct(pt.passAt1Pct)}
+                      </Text>
+                      {pt.n !== null && pt.of !== null ? (
+                        <Text fontSize="$1" fontFamily="$mono" color="$quiet">
+                          {`${pt.n}/${pt.of}`}
+                        </Text>
+                      ) : null}
+                    </YStack>
+
+                    <YStack width={104} shrink={0}>
+                      <Text fontSize="$1" fontFamily="$mono" color="$ink">
+                        {formatCompactTokens(pt.tokensPerSolved)}
+                      </Text>
+                      {pt.tokensBasis === 'total_tokens' ? (
+                        <Text fontSize="$1" fontFamily="$mono" color="$quiet">
+                          {t('total')}
+                        </Text>
+                      ) : null}
+                    </YStack>
+
+                    <YStack width={96} shrink={0}>
+                      <Text fontSize="$1" fontFamily="$mono" color="$ink">
+                        {formatWallSeconds(pt.wallSPerSolved)}
+                      </Text>
+                      {pt.wallBasis === 'total_wall_s' ? (
+                        <Text fontSize="$1" fontFamily="$mono" color="$quiet">
+                          {t('total')}
+                        </Text>
+                      ) : null}
+                    </YStack>
+
+                    <YStack width={80} shrink={0}>
+                      <Text fontSize="$1" fontFamily="$mono" color="$soft">
+                        {formatSchemaBytes(pt.toolSchemaBytes)}
+                      </Text>
+                    </YStack>
+
+                    <XStack width={86} shrink={0} items="center" gap="$1">
+                      <YStack width={6} height={6} rounded={999} bg={truthBadgeColor(pt.truthTier)} aria-hidden />
+                      <Text fontSize="$1" fontFamily="$mono" color="$soft" numberOfLines={1}>
+                        {t(TRUTH_TIER_LABELS[pt.truthTier])}
+                      </Text>
+                    </XStack>
+                  </XStack>
+                )
+              })}
+            </YStack>
+          </YStack>
+        </YStack>
+      )}
+    </YStack>
+  )
+}
+
 export interface ModelsTabProps {
   runs: readonly RunRecord[]
   servedModels?: readonly ServedModelInventoryItem[]
@@ -286,11 +843,14 @@ export function ModelsTab({
   const [dispatchTarget, setDispatchTarget] = useState<string>('')
   const [dispatchBusy, setDispatchBusy] = useState(false)
   const [dispatchNotice, setDispatchNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const [paretoMetric, setParetoMetric] = useState<ParetoCostMetric>('tokens')
 
   const zoo = useMemo(
     () => buildModelZoo(runs, servedModels, { truthFilter }),
     [runs, servedModels, truthFilter],
   )
+
+  const toolingPareto = useMemo(() => buildToolingPareto(runs), [runs])
 
   const datasetCoverage = useMemo(() => buildDatasetCoverage(runs), [runs])
 
@@ -473,7 +1033,11 @@ export function ModelsTab({
   }
 
   // ── UI State 3: Empty (zero evaluated runs and zero served models) ────────
-  const hasAnyLiveData = zoo.allEvaluatedEntries.length > 0 || servedModels.length > 0 || syncMatrix.rows.length > 0
+  const hasAnyLiveData =
+    zoo.allEvaluatedEntries.length > 0 ||
+    servedModels.length > 0 ||
+    syncMatrix.rows.length > 0 ||
+    toolingPareto.points.length > 0
   if (!hasAnyLiveData) {
     return (
       <YStack
@@ -1197,6 +1761,13 @@ export function ModelsTab({
           )}
         </YStack>
       ) : null}
+
+      {/* ── Live Tooling Efficiency Pareto Frontier ──────────────────────── */}
+      <ToolingParetoChart
+        pareto={toolingPareto}
+        metric={paretoMetric}
+        onMetricChange={setParetoMetric}
+      />
 
       {/* ── Weight Sync Matrix Across Observed Formats & Live Fleet Nodes ──── */}
       {syncMatrix.rows.length > 0 && syncMatrix.formats.length > 0 ? (

@@ -851,7 +851,7 @@ export function MemoryStudio({
         })
         setQueuedJob(job)
         setActionNotice(
-          t('Queued hanzo memory train on gpu-jobs ({id}, visibility: {vis}, status: {status}).', {
+          t('Queued hanzo memory train on runs ({id}, visibility: {vis}, status: {status}).', {
             id: job.id || job.workflow_id || 'submitted',
             vis: createVisibility,
             status: job.status,
@@ -1256,7 +1256,7 @@ export function MemoryStudio({
               </Text>
               <Text fontSize="$2" color="$quiet" text="center" maxW={480}>
                 {t(
-                  'Publish an existing .hmem bank or queue compilation from JSONL or documents on gpu-jobs to list your bank in the registry.',
+                  'Publish an existing .hmem bank or queue compilation from JSONL or documents on runs to list your bank in the registry.',
                 )}
               </Text>
               <XStack gap="$2" pt="$1">
@@ -1686,7 +1686,7 @@ export function MemoryStudio({
               <Cpu size={13} aria-hidden />
               {createVisibility === 'private'
                 ? t('Compile Locally (hanzod :36900)')
-                : t('Compile via Cloud Queue (gpu-jobs)')}
+                : t('Compile via Cloud Queue (runs)')}
             </Button>
             <Button
               size="sm"
@@ -2446,7 +2446,7 @@ export function MemoryStudio({
                           : t('Publish to Public Commons')
                       : createVisibility === 'market'
                         ? t('Queue & List on Market.sol ($AI)')
-                        : t('Queue Compilation on gpu-jobs')}
+                        : t('Queue Compilation on runs')}
               </Button>
             </XStack>
           </YStack>

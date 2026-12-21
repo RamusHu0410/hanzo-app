@@ -183,6 +183,14 @@ export interface RunRecord {
   source_plane?: 'cloud' | 'hanzod'
   sandbox?: string
   duration_ms?: number
+  toolkit?: string
+  arm?: string
+  harness?: string
+  tool_schema_bytes?: number
+  tokens_per_solved?: number
+  total_tokens?: number
+  wall_s_per_solved?: number
+  total_wall_s?: number
 }
 
 /** Apply identical withdrawal rules to raw wire records and normalized runs. */
@@ -795,7 +803,8 @@ export function parseTargets(target: string | readonly string[] | null | undefin
 
 export function resolveTaskQueue(target?: string | null): string {
   const cleaned = (target ?? '').trim()
-  if (!cleaned || cleaned.toLowerCase() === 'any' || cleaned === 'gpu-jobs') {
+  const lower = cleaned.toLowerCase()
+  if (!cleaned || lower === 'any' || lower === 'gpu-jobs' || lower === 'runs') {
     return 'gpu-jobs'
   }
   return cleaned.startsWith('gpu:') ? cleaned : `gpu:${cleaned}`

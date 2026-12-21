@@ -412,6 +412,12 @@ export function jobDiagnostics(
   }
 }
 
+/** Present the shared runs queue cleanly in UI copy while keeping the wire namespace intact. */
+export function formatQueueLabel(queue: string): string {
+  const clean = queue.trim()
+  return !clean || clean.toLowerCase() === 'gpu-jobs' ? 'runs' : clean
+}
+
 export function machineKeyOfJob(job: WorkflowActivity): string {
   if (job.workerIdentity?.trim()) return job.workerIdentity.trim()
   const { host } = queueOf(job.taskQueue)
@@ -442,7 +448,7 @@ export function deriveMachineLanes(
     const clean = key.trim()
     let entry = byKey.get(clean)
     if (!entry) {
-      entry = { key: clean, label: clean, running: 0, queued: 0, deferred: 0, failed: 0, completed: 0, total: 0 }
+      entry = { key: clean, label: formatQueueLabel(clean), running: 0, queued: 0, deferred: 0, failed: 0, completed: 0, total: 0 }
       byKey.set(clean, entry)
     }
     return entry
@@ -540,7 +546,7 @@ export function validateDispatchTargets(
 ): TargetValidationResult {
   const cleaned = rawTargets.map((s) => s.trim()).filter(Boolean)
   if (cleaned.length === 0) {
-    return { ok: false, error: 'Select a live target worker or the shared gpu-jobs queue.' }
+    return { ok: false, error: 'Select a live target worker or the shared runs queue.' }
   }
 
   if (deviceJob) {
@@ -566,7 +572,7 @@ export function validateDispatchTargets(
   const offline: string[] = []
   for (const raw of cleaned) {
     const lower = raw.toLowerCase()
-    if (lower === 'any' || lower === 'gpu-jobs') continue
+    if (lower === 'any' || lower === 'gpu-jobs' || lower === 'runs') continue
     const host = raw.replace(/^gpu:/, '')
     const match = machines.find((m) => m.id === host || m.hostname === host || m.task_queue === raw)
     if (!match) dead.push(raw)
@@ -576,13 +582,13 @@ export function validateDispatchTargets(
   if (dead.length > 0) {
     return {
       ok: false,
-      error: `Unknown target queue (${dead.join(', ')}). Pick an active worker from the live fleet or use the shared gpu-jobs queue.`,
+      error: `Unknown target queue (${dead.join(', ')}). Pick an active worker from the live fleet or use the shared runs queue.`,
     }
   }
   if (offline.length > 0) {
     return {
       ok: false,
-      error: `Selected worker is offline (${offline.join(', ')}). Choose an online worker or route to any (gpu-jobs).`,
+      error: `Selected worker is offline (${offline.join(', ')}). Choose an online worker or route to any (runs).`,
     }
   }
   return { ok: true, targets: cleaned }

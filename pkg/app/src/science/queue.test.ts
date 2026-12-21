@@ -4,6 +4,7 @@ import {
   deriveMachineLanes,
   filterJobs,
   formatDiagnosticReason,
+  formatQueueLabel,
   isCancelablePhase,
   jobDiagnostics,
   phase,
@@ -148,7 +149,10 @@ test('filterJobs and deriveMachineLanes operate purely on live jobs and workers'
   ]
 
   const machineLanes = deriveMachineLanes(jobs, workers)
-  expect(machineLanes.map((l) => l.key)).toEqual(['gpu-jobs', 'node-alpha', 'node-beta'])
+  expect(machineLanes.map((l) => l.key)).toEqual(['node-alpha', 'gpu-jobs', 'node-beta'])
+  expect(machineLanes.map((l) => l.label)).toEqual(['node-alpha', 'runs', 'node-beta'])
+  expect(formatQueueLabel('gpu-jobs')).toBe('runs')
+  expect(formatQueueLabel('gpu:node-alpha')).toBe('gpu:node-alpha')
   expect(filterJobs(jobs, { status: 'running', now: NOW }).map((j) => j.activityId)).toEqual(['j-run'])
   expect(filterJobs(jobs, { machine: 'node-beta', now: NOW }).map((j) => j.activityId)).toEqual(['j-fail'])
   expect(filterJobs(jobs, { query: 's-alpha', now: NOW }).map((j) => j.activityId)).toEqual(['j-run'])
@@ -196,9 +200,16 @@ test('validateDispatchTargets rejects dead or offline host queues and enforces h
   ]
 
   expect(validateDispatchTargets(['any'], machines, false)).toEqual({ ok: true, targets: ['any'] })
+  expect(validateDispatchTargets(['runs'], machines, false)).toEqual({ ok: true, targets: ['runs'] })
   expect(validateDispatchTargets(['node-live'], machines, false)).toEqual({ ok: true, targets: ['node-live'] })
-  expect(validateDispatchTargets(['ghost-host'], machines, false).ok).toBe(false)
-  expect(validateDispatchTargets(['node-down'], machines, false).ok).toBe(false)
+  const ghostRes = validateDispatchTargets(['ghost-host'], machines, false)
+  expect(ghostRes.ok).toBe(false)
+  expect(ghostRes.ok === false ? ghostRes.error : '').toContain('runs')
+  expect(ghostRes.ok === false ? ghostRes.error : '').not.toContain('gpu-jobs')
+  const downRes = validateDispatchTargets(['node-down'], machines, false)
+  expect(downRes.ok).toBe(false)
+  expect(downRes.ok === false ? downRes.error : '').toContain('runs')
+  expect(downRes.ok === false ? downRes.error : '').not.toContain('gpu-jobs')
   expect(validateDispatchTargets(['node-live'], machines, true)).toEqual({ ok: true, targets: ['node-live'] })
   expect(validateDispatchTargets(['any'], machines, true).ok).toBe(false)
 })

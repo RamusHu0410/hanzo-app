@@ -23,6 +23,7 @@ import {
   filePreregistration,
   subscribeWorkflowEvents,
 } from './api'
+import { formatQueueLabel } from './queue'
 import {
   classifyVerdict,
   verdictLabel,
@@ -177,7 +178,7 @@ export function AutonomyTab({
         })
         for (const act of dispatched) onActivityUpdated(act)
         setNotice(
-          `Filed pre-registration ${filed.uri} (v${filed.version || 1}) and dispatched ${dispatched.length} ${activityType} job(s) to ${dispatched.map((d) => d.taskQueue).join(', ')}`,
+          `Filed pre-registration ${filed.uri} (v${filed.version || 1}) and dispatched ${dispatched.length} ${activityType} job(s) to ${dispatched.map((d) => formatQueueLabel(d.taskQueue)).join(', ')}`,
         )
       } else {
         setNotice(`Filed pre-registration evidence ${filed.uri} (v${filed.version || 1}, kind=${filed.kind})`)
@@ -380,7 +381,7 @@ export function AutonomyTab({
                 onCheckedChange={setDispatchImmediately}
               />
               <Text fontSize="$2" fontWeight="600" color="$ink">
-                {t('Dispatch live experiment immediately to hanzoai/tasks (gpu-jobs)')}
+                {t('Dispatch live experiment immediately to runs queue')}
               </Text>
             </XStack>
             {dispatchImmediately ? (
@@ -590,7 +591,7 @@ export function AutonomyTab({
 
           {activities.length === 0 ? (
             <Text fontSize="$2" color="$quiet">
-              {t('No gpu-jobs activities dispatched yet.')}
+              {t('No runs activities dispatched yet.')}
             </Text>
           ) : (
             <YStack gap="$2">
@@ -619,7 +620,7 @@ export function AutonomyTab({
                     </XStack>
 
                     <Text fontSize="$1" color="$soft" fontFamily="$mono">
-                      {act.activityType} · queue={act.taskQueue} · attempt #{act.attempt}
+                      {act.activityType} · queue={formatQueueLabel(act.taskQueue)} · attempt #{act.attempt}
                       {act.deferCount > 0 ? ` · deferred ${act.deferCount}× (${act.lastBusyReason || 'busy'})` : ''}
                     </Text>
 
