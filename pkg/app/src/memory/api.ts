@@ -1,5 +1,5 @@
 /**
- * Unified typed client for Hanzo Programmable Memory Banks (`.hmem`).
+ * Unified typed client for Hierarchical Memory (HMEM) Programmable Memory Banks (`.hmem`).
  *
  * Talks cleanly to BOTH:
  * - Cloud Registry (`https://api.hanzo.ai/v1/memory/banks`) and GPU training queue

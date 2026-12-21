@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Hanzo Memory Studio & Marketplace (`/memory`) — unified across `hanzo.app` (Web)
+ * Hierarchical Memory (HMEM) Studio & Marketplace (`/memory`) — unified across `hanzo.app` (Web)
  * and Hanzo Desktop (Tauri v2 + embedded `hanzod` on `:36900`).
  *
  * Pure `@hanzo/ui` & `@hanzo/gui` tokens, single-header layout, zero hardcoded

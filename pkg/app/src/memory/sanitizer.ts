@@ -1,5 +1,5 @@
 /**
- * 100% Local Client-Side Privacy Sanitizer for Hanzo Programmable Memory Banks (`.hmem`).
+ * 100% Local Client-Side Privacy Sanitizer for Hierarchical Memory (HMEM) Programmable Memory Banks (`.hmem`).
  *
  * Pure TypeScript with zero Node-only or DOM-only dependencies — runs identically in
  * `hanzo.app` (Web), Hanzo Desktop (Tauri v2), and Mobile before a single byte ever
