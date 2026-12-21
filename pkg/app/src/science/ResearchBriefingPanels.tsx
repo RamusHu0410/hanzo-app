@@ -13,6 +13,8 @@ import {
   type ScienceTab,
 } from './types'
 
+const TABULAR = { fontVariantNumeric: 'tabular-nums' } as const
+
 interface ComparisonBarItem {
   id: string
   label: string
@@ -49,7 +51,9 @@ function formatCompactValue(value: number, metric: string): string {
 
 function parseTargetSuffix(raw: string): { label: string; target: string } {
   const cleaned = raw.trim()
-  const match = cleaned.match(/^(.*?)\s+(?:with\s+)?((?:>=|<=|≥|≤|>|<)\s*[\d.,]+%?(?:\s*(?:pp|percentage points?|ms|µs))?.*)$/i)
+  const match = cleaned.match(
+    /^(.*?)\s+(?:with\s+)?((?:>=|<=|≥|≤|>|<)\s*[\d.,]+%?(?:\s*(?:pp|percentage points?|ms|µs))?.*)$/i,
+  )
   if (match && match[1] && match[2]) {
     return { label: match[1].trim(), target: match[2].trim() }
   }
@@ -60,13 +64,28 @@ function parseTargetSuffix(raw: string): { label: string; target: string } {
   return { label: cleaned, target: 'Qualified' }
 }
 
+function activeCanonicalExperiments(experiments: readonly ExperimentRecord[]): ExperimentRecord[] {
+  return experiments.filter(
+    (e) => e.revision !== 'retracted' && !e.meta?.historical && e.canonical !== false,
+  )
+}
+
 function deriveComparisonBars(experiments: readonly ExperimentRecord[]): {
   title: string
   caption: string
   items: ComparisonBarItem[]
 } {
-  // 1. Prefer explicit before/after series reported in experiment metadata
-  for (const exp of experiments) {
+  const live = activeCanonicalExperiments(experiments)
+  if (live.length === 0) {
+    return {
+      title: 'Experimental progression — baseline vs. latest',
+      caption: 'Derived live from /v1/research records when before/after series or repeated measurements exist.',
+      items: [],
+    }
+  }
+
+  // 1. Prefer explicit before/after series reported in live experiment metadata
+  for (const exp of live) {
     const raw = exp.meta?.before_after
     if (Array.isArray(raw) && raw.length > 0) {
       const parsed: ComparisonBarItem[] = []
@@ -90,7 +109,10 @@ function deriveComparisonBars(experiments: readonly ExperimentRecord[]): {
       }
       if (parsed.length > 0) {
         return {
-          title: typeof exp.meta?.comparison_title === 'string' ? exp.meta.comparison_title : `Intervention lift · ${exp.subject}`,
+          title:
+            typeof exp.meta?.comparison_title === 'string'
+              ? exp.meta.comparison_title
+              : `Intervention lift · ${exp.subject}`,
           caption: typeof exp.meta?.note === 'string' ? exp.meta.note : `Measured directly from ${exp.id}`,
           items: parsed.slice(0, 5),
         }
@@ -98,9 +120,9 @@ function deriveComparisonBars(experiments: readonly ExperimentRecord[]): {
     }
   }
 
-  // 2. Otherwise pair baseline vs latest recorded metric by shared metric/subject across experiments
+  // 2. Otherwise pair baseline vs latest recorded metric by shared subject/metric across live experiments
   const byKey = new Map<string, ExperimentRecord[]>()
-  for (const exp of experiments) {
+  for (const exp of live) {
     if (!Number.isFinite(exp.value)) continue
     const key = `${exp.subject}::${exp.metric}`
     const list = byKey.get(key) ?? []
@@ -115,8 +137,13 @@ function deriveComparisonBars(experiments: readonly ExperimentRecord[]): {
     const first = sorted[0]
     const last = sorted[sorted.length - 1]
     if (!first || !last || first.value === last.value) continue
-    const max = Math.max(Math.abs(first.value), Math.abs(last.value), first.value <= 100 && last.value <= 100 ? 100 : 1)
-    const isPct = first.metric.includes('pct') || first.metric.includes('rate') || first.metric.includes('acc')
+    const max = Math.max(
+      Math.abs(first.value),
+      Math.abs(last.value),
+      first.value <= 100 && last.value <= 100 ? 100 : 1,
+    )
+    const isPct =
+      first.metric.includes('pct') || first.metric.includes('rate') || first.metric.includes('acc')
     paired.push({
       id: key,
       label: `${first.subject} · ${first.metric}`,
@@ -134,94 +161,93 @@ function deriveComparisonBars(experiments: readonly ExperimentRecord[]): {
     }
   }
 
-  // 3. Fallback: verdict distribution across recorded canonical experiments
-  const total = Math.max(1, experiments.length)
-  const proven = experiments.filter((e) => classifyVerdict(e) === 'proven').length
-  const leads = experiments.filter((e) => classifyVerdict(e) === 'promising_inconclusive').length
-  const refuted = experiments.filter((e) => classifyVerdict(e) === 'refuted').length
+  // 3. Verdict distribution strictly from live recorded canonical experiments
+  const total = live.length
+  const proven = live.filter((e) => classifyVerdict(e) === 'proven').length
+  const leads = live.filter((e) => classifyVerdict(e) === 'promising_inconclusive').length
+  const refuted = live.filter((e) => classifyVerdict(e) === 'refuted').length
   return {
     title: 'Verification funnel — recorded canonical experiments',
     caption: 'Live distribution across /v1/research verdicts (exploratory lifts never counted as proven wins).',
     items: [
-      { id: 'funnel-proven', label: 'Proven / benchmark-qualified', before: 0, after: Math.round((proven / total) * 100), max: 100, unit: '%' },
-      { id: 'funnel-leads', label: 'Screening / exploratory leads', before: 0, after: Math.round((leads / total) * 100), max: 100, unit: '%' },
-      { id: 'funnel-refuted', label: 'Preserved refutations', before: 0, after: Math.round((refuted / total) * 100), max: 100, unit: '%' },
+      {
+        id: 'funnel-proven',
+        label: 'Proven / benchmark-qualified',
+        before: 0,
+        after: Math.round((proven / total) * 100),
+        max: 100,
+        unit: '%',
+      },
+      {
+        id: 'funnel-leads',
+        label: 'Screening / exploratory leads',
+        before: 0,
+        after: Math.round((leads / total) * 100),
+        max: 100,
+        unit: '%',
+      },
+      {
+        id: 'funnel-refuted',
+        label: 'Preserved refutations',
+        before: 0,
+        after: Math.round((refuted / total) * 100),
+        max: 100,
+        unit: '%',
+      },
     ],
   }
 }
 
-function deriveReleaseGates(
-  experiments: readonly ExperimentRecord[],
-  summary: ResearchSummaryData,
-): { title: string; passed: number; total: number; items: GateItem[] } {
-  // Prefer explicit confirmatory_gates_required / gates recorded in live policy-eval records
-  const gateExp = experiments.find(
+/**
+ * Derive confirmatory criteria strictly from live `/v1/research/experiments` records.
+ * Returns an empty list when no criteria exist in the backend — never fabricates a fallback checklist.
+ */
+function deriveQualificationCriteria(experiments: readonly ExperimentRecord[]): {
+  title: string
+  passed: number
+  total: number
+  items: GateItem[]
+} {
+  const live = activeCanonicalExperiments(experiments)
+  const gateExp = live.find(
     (e) =>
-      Array.isArray(e.meta?.confirmatory_gates_required) ||
-      Array.isArray(e.meta?.gates),
+      (Array.isArray(e.meta?.confirmatory_gates_required) && e.meta.confirmatory_gates_required.length > 0) ||
+      (Array.isArray(e.meta?.gates) && e.meta.gates.length > 0),
   )
 
-  if (gateExp) {
-    const rawGates = (gateExp.meta.gates ?? gateExp.meta.confirmatory_gates_required) as unknown[]
-    const items: GateItem[] = rawGates.slice(0, 8).map((entry, idx) => {
-      if (typeof entry === 'string') {
-        const { label, target } = parseTargetSuffix(entry)
-        return { id: `gate-${idx}`, label, target, status: 'pending' }
-      }
-      const obj = entry as Record<string, unknown>
-      const statusRaw = String(obj.status ?? 'pending').toLowerCase()
-      const status: GateItem['status'] =
-        statusRaw === 'pass' || statusRaw === 'qualified' || statusRaw === 'proven'
-          ? 'qualified'
-          : statusRaw === 'fail' || statusRaw === 'blocked' || statusRaw === 'refuted'
-            ? 'blocked'
-            : 'pending'
-      return {
-        id: String(obj.id ?? `gate-${idx}`),
-        label: String(obj.label ?? obj.name ?? `Gate ${idx + 1}`),
-        target: String(obj.target ?? obj.threshold ?? 'Qualified'),
-        status,
-      }
-    })
-    const passed = items.filter((g) => g.status === 'qualified').length
+  if (!gateExp) {
     return {
-      title: 'Release & qualification checklist',
-      passed,
-      total: items.length,
-      items,
+      title: 'Confirmatory qualification checklist',
+      passed: 0,
+      total: 0,
+      items: [],
     }
   }
 
-  // Generic live pipeline qualification checklist derived from org summary
-  const allPrivate = experiments.length > 0 && experiments.every((e) => e.visibility !== 'public')
-  const items: GateItem[] = [
-    {
-      id: 'gate-proven',
-      label: 'Benchmark-qualified discoveries',
-      target: '≥ 1 proven',
-      status: summary.qualifiedWins > 0 ? 'qualified' : 'pending',
-    },
-    {
-      id: 'gate-refutations',
-      label: 'Negative results preserved in ledger',
-      target: 'Audit trail active',
-      status: summary.refutedCount > 0 ? 'qualified' : 'pending',
-    },
-    {
-      id: 'gate-privacy',
-      label: 'Private org-scoped provenance lock',
-      target: 'visibility = private',
-      status: allPrivate ? 'qualified' : 'pending',
-    },
-    {
-      id: 'gate-fleet',
-      label: 'Authorized compute nodes connected',
-      target: '≥ 1 online',
-      status: summary.onlineMachines > 0 ? 'qualified' : 'pending',
-    },
-  ]
+  const rawGates = (gateExp.meta.gates ?? gateExp.meta.confirmatory_gates_required) as unknown[]
+  const items: GateItem[] = rawGates.slice(0, 8).map((entry, idx) => {
+    if (typeof entry === 'string') {
+      const { label, target } = parseTargetSuffix(entry)
+      return { id: `gate-${idx}`, label, target, status: 'pending' }
+    }
+    const obj = entry as Record<string, unknown>
+    const statusRaw = String(obj.status ?? 'pending').toLowerCase()
+    const status: GateItem['status'] =
+      statusRaw === 'pass' || statusRaw === 'qualified' || statusRaw === 'proven'
+        ? 'qualified'
+        : statusRaw === 'fail' || statusRaw === 'blocked' || statusRaw === 'refuted'
+          ? 'blocked'
+          : 'pending'
+    return {
+      id: String(obj.id ?? `gate-${idx}`),
+      label: String(obj.label ?? obj.name ?? `Criterion ${idx + 1}`),
+      target: String(obj.target ?? obj.threshold ?? 'Qualified'),
+      status,
+    }
+  })
+
   return {
-    title: 'Pipeline qualification checklist',
+    title: 'Confirmatory qualification checklist',
     passed: items.filter((g) => g.status === 'qualified').length,
     total: items.length,
     items,
@@ -241,35 +267,34 @@ export function ResearchBriefingPanels({
 }) {
   const { t } = useI18n()
 
+  const liveExperiments = useMemo(() => activeCanonicalExperiments(experiments), [experiments])
+
   const headline = useMemo(() => {
-    const privateCount = experiments.filter((e) => e.visibility !== 'public').length
-    const provenList = experiments.filter((e) => classifyVerdict(e) === 'proven')
+    const privateCount = liveExperiments.filter((e) => e.visibility !== 'public').length
+    const provenList = liveExperiments.filter((e) => classifyVerdict(e) === 'proven')
     const topProven = [...provenList].sort((a, b) => (b.value || 0) - (a.value || 0))[0]
-    const topRefuted = experiments.find((e) => classifyVerdict(e) === 'refuted')
-    const exploratoryCount = experiments.filter(
+    const topRefuted = liveExperiments.find((e) => classifyVerdict(e) === 'refuted')
+    const exploratoryCount = liveExperiments.filter(
       (e) =>
         classifyVerdict(e) === 'promising_inconclusive' ||
         String(e.meta?.evidence_tier ?? '').toLowerCase().includes('exploratory'),
     ).length
     const passRate =
-      experiments.length > 0 ? Math.round((provenList.length / experiments.length) * 100) : 0
+      liveExperiments.length > 0 ? Math.round((provenList.length / liveExperiments.length) * 100) : null
     return { privateCount, topProven, topRefuted, exploratoryCount, passRate }
-  }, [experiments])
+  }, [liveExperiments])
 
-  const comparison = useMemo(() => deriveComparisonBars(experiments), [experiments])
-  const gates = useMemo(() => deriveReleaseGates(experiments, summary), [experiments, summary])
+  const comparison = useMemo(() => deriveComparisonBars(liveExperiments), [liveExperiments])
+  const criteria = useMemo(() => deriveQualificationCriteria(liveExperiments), [liveExperiments])
   const ledgerRows = useMemo(
-    () =>
-      [...experiments]
-        .sort((a, b) => (b.ts || 0) - (a.ts || 0))
-        .slice(0, 8),
-    [experiments],
+    () => [...liveExperiments].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 8),
+    [liveExperiments],
   )
 
   return (
-    <YStack data-slot="science-briefing" gap="$5">
+    <YStack data-slot="science-briefing" gap="$5" minW={0} maxW="100%">
       {/* 2x2 Executive Experimental Results Grid */}
-      <YStack gap="$3">
+      <YStack gap="$3" minW={0} maxW="100%">
         <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
           <Text fontSize="$4" fontWeight="600" color="$ink">
             {t('Latest experimental results')}
@@ -285,18 +310,19 @@ export function ResearchBriefingPanels({
             gap="$1.5"
           >
             <Lock size={12} aria-hidden />
-            <Text fontSize="$1" fontFamily="$mono" color="$soft">
-              {headline.privateCount}/{experiments.length} {t('private')}
+            <Text fontSize="$1" fontFamily="$mono" color="$soft" $platform-web={TABULAR}>
+              {headline.privateCount}/{liveExperiments.length} {t('private')}
             </Text>
           </XStack>
         </XStack>
 
-        <XStack data-slot="briefing-kpi-grid" gap="$3" flexWrap="wrap">
+        <XStack data-slot="briefing-kpi-grid" gap="$3" flexWrap="wrap" minW={0} maxW="100%">
           <YStack
             data-slot="kpi-qualified-rate"
             flex={1}
             flexBasis={220}
-            minW={200}
+            minW={0}
+            maxW="100%"
             p="$4"
             rounded="$4"
             borderWidth={1}
@@ -304,7 +330,7 @@ export function ResearchBriefingPanels({
             bg="$panel"
             gap="$1.5"
           >
-            <Text fontSize="$1" fontWeight="500" color="$quiet">
+            <Text fontSize="$1" fontWeight="500" color="$faint">
               {t('Proven experiment share')}
             </Text>
             <Text
@@ -312,11 +338,13 @@ export function ResearchBriefingPanels({
               fontWeight="700"
               fontFamily="$mono"
               color={summary.qualifiedWins > 0 ? 'var(--state-success)' : '$ink'}
+              $platform-web={TABULAR}
             >
-              {headline.passRate}%
+              {headline.passRate !== null ? `${headline.passRate}%` : '—'}
             </Text>
-            <Text fontSize="$1" color="$quiet">
-              {summary.qualifiedWins}/{Math.max(summary.totalExperiments, experiments.length)} {t('proven canonical records')}
+            <Text fontSize="$1" color="$soft" fontFamily="$mono" $platform-web={TABULAR}>
+              {summary.qualifiedWins}/{Math.max(summary.totalExperiments, liveExperiments.length)}{' '}
+              {t('proven canonical records')}
             </Text>
           </YStack>
 
@@ -324,7 +352,8 @@ export function ResearchBriefingPanels({
             data-slot="kpi-top-signal"
             flex={1}
             flexBasis={220}
-            minW={200}
+            minW={0}
+            maxW="100%"
             p="$4"
             rounded="$4"
             borderWidth={1}
@@ -332,13 +361,15 @@ export function ResearchBriefingPanels({
             bg="$panel"
             gap="$1.5"
           >
-            <Text fontSize="$1" fontWeight="500" color="$quiet">
-              {headline.topProven ? `${headline.topProven.subject} · ${headline.topProven.metric}` : t('Top measured metric')}
+            <Text fontSize="$1" fontWeight="500" color="$faint" numberOfLines={1}>
+              {headline.topProven
+                ? `${headline.topProven.subject} · ${headline.topProven.metric}`
+                : t('Top measured metric')}
             </Text>
-            <Text fontSize="$7" fontWeight="700" fontFamily="$mono" color="$ink">
+            <Text fontSize="$7" fontWeight="700" fontFamily="$mono" color="$ink" $platform-web={TABULAR}>
               {headline.topProven ? formatCompactValue(headline.topProven.value, headline.topProven.metric) : '—'}
             </Text>
-            <Text fontSize="$1" color="$quiet" numberOfLines={1}>
+            <Text fontSize="$1" color="$soft" numberOfLines={1} fontFamily="$mono" $platform-web={TABULAR}>
               {headline.topProven
                 ? `${headline.topProven.task} (n=${headline.topProven.n})`
                 : t('Record a proven experiment to surface top telemetry')}
@@ -349,7 +380,8 @@ export function ResearchBriefingPanels({
             data-slot="kpi-exploratory-scope"
             flex={1}
             flexBasis={220}
-            minW={200}
+            minW={0}
+            maxW="100%"
             p="$4"
             rounded="$4"
             borderWidth={1}
@@ -357,13 +389,13 @@ export function ResearchBriefingPanels({
             bg="$panel"
             gap="$1.5"
           >
-            <Text fontSize="$1" fontWeight="500" color="$quiet">
+            <Text fontSize="$1" fontWeight="500" color="$faint">
               {t('Exploratory & screening runs')}
             </Text>
-            <Text fontSize="$7" fontWeight="700" fontFamily="$mono" color="$ink">
+            <Text fontSize="$7" fontWeight="700" fontFamily="$mono" color="$ink" $platform-web={TABULAR}>
               {headline.exploratoryCount}
             </Text>
-            <Text fontSize="$1" color="$quiet" numberOfLines={1}>
+            <Text fontSize="$1" color="$soft" numberOfLines={1}>
               {t('Feasibility signal · separated from confirmatory wins')}
             </Text>
           </YStack>
@@ -372,7 +404,8 @@ export function ResearchBriefingPanels({
             data-slot="kpi-blockers"
             flex={1}
             flexBasis={220}
-            minW={200}
+            minW={0}
+            maxW="100%"
             p="$4"
             rounded="$4"
             borderWidth={1}
@@ -380,26 +413,35 @@ export function ResearchBriefingPanels({
             bg="$panel"
             gap="$1.5"
           >
-            <Text fontSize="$1" fontWeight="500" color="$quiet">
-              {t('Refuted & open release blockers')}
+            <Text fontSize="$1" fontWeight="500" color="$faint">
+              {t('Refuted findings & blockers')}
             </Text>
             <Text
               fontSize="$7"
               fontWeight="700"
               fontFamily="$mono"
-              color={summary.refutedCount > 0 || gates.passed < gates.total ? 'var(--state-error)' : '$ink'}
+              color={
+                summary.refutedCount > 0 || (criteria.total > 0 && criteria.passed < criteria.total)
+                  ? 'var(--state-error)'
+                  : '$ink'
+              }
+              $platform-web={TABULAR}
             >
               {summary.refutedCount}
             </Text>
-            <Text fontSize="$1" color="$quiet" numberOfLines={1}>
-              {headline.topRefuted
-                ? `${headline.topRefuted.subject} · ${gates.passed}/${gates.total} gates qualified`
-                : `${gates.passed}/${gates.total} qualification gates passed`}
+            <Text fontSize="$1" color="$soft" numberOfLines={1}>
+              {criteria.total > 0
+                ? headline.topRefuted
+                  ? `${headline.topRefuted.subject} · ${criteria.passed}/${criteria.total} ${t('qualified')}`
+                  : `${criteria.passed}/${criteria.total} ${t('confirmatory criteria passed')}`
+                : headline.topRefuted
+                  ? `${headline.topRefuted.subject} · ${t('preserved refutation')}`
+                  : t('No refutations or blockers recorded')}
             </Text>
           </YStack>
         </XStack>
 
-        <Text fontSize="$1" color="$quiet">
+        <Text fontSize="$1" color="$faint">
           {t('Private org-scoped /v1/research ledger. Exploratory feasibility results are never promoted as release-qualified benchmarks.')}
         </Text>
       </YStack>
@@ -413,63 +455,89 @@ export function ResearchBriefingPanels({
         borderColor="$edge"
         bg="$panel"
         gap="$3.5"
+        minW={0}
+        maxW="100%"
       >
         <Text fontSize="$3" fontWeight="600" color="$ink">
           {comparison.title}
         </Text>
-        <YStack gap="$3">
-          {comparison.items.map((item) => {
-            const beforePct = Math.max(0, Math.min(100, (item.before / Math.max(1, item.max)) * 100))
-            const afterPct = Math.max(0, Math.min(100, (item.after / Math.max(1, item.max)) * 100))
-            return (
-              <YStack key={item.id} gap="$1.5">
-                <Text fontSize="$2" fontWeight="500" color="$ink">
-                  {item.label}
-                </Text>
-                {item.before > 0 ? (
-                  <XStack items="center" gap="$3">
-                    <Text fontSize="$1" color="$quiet" width={48}>
-                      {t('Before')}
+        {comparison.items.length === 0 ? (
+          <Text fontSize="$2" color="$faint">
+            {t('No canonical experiment comparisons available yet.')}
+          </Text>
+        ) : (
+          <YStack gap="$3">
+            {comparison.items.map((item) => {
+              const beforePct = Math.max(0, Math.min(100, (item.before / Math.max(1, item.max)) * 100))
+              const afterPct = Math.max(0, Math.min(100, (item.after / Math.max(1, item.max)) * 100))
+              return (
+                <YStack key={item.id} gap="$1.5" minW={0}>
+                  <Text fontSize="$2" fontWeight="500" color="$ink">
+                    {item.label}
+                  </Text>
+                  {item.before > 0 ? (
+                    <XStack items="center" gap="$2.5">
+                      <Text fontSize="$1" color="$faint" width={48} shrink={0}>
+                        {t('Before')}
+                      </Text>
+                      <YStack flex={1} minW={0} height={8} rounded={999} bg="$hover" overflow="hidden">
+                        <YStack
+                          height={8}
+                          rounded={999}
+                          width={`${Math.max(2, beforePct)}%`}
+                          bg="var(--white-45)"
+                        />
+                      </YStack>
+                      <Text
+                        fontSize="$1"
+                        fontFamily="$mono"
+                        color="$soft"
+                        width={54}
+                        text="right"
+                        shrink={0}
+                        $platform-web={TABULAR}
+                      >
+                        {item.before}
+                        {item.unit}
+                      </Text>
+                    </XStack>
+                  ) : null}
+                  <XStack items="center" gap="$2.5">
+                    <Text fontSize="$1" color="$faint" width={48} shrink={0}>
+                      {item.before > 0 ? t('After') : t('Share')}
                     </Text>
-                    <YStack flex={1} height={8} rounded={999} bg="$hover" overflow="hidden">
+                    <YStack flex={1} minW={0} height={8} rounded={999} bg="$hover" overflow="hidden">
                       <YStack
                         height={8}
                         rounded={999}
-                        width={`${Math.max(2, beforePct)}%`}
-                        bg="var(--white-45)"
+                        width={`${Math.max(2, afterPct)}%`}
+                        bg="var(--art-tide)"
                       />
                     </YStack>
-                    <Text fontSize="$1" fontFamily="$mono" color="$soft" width={54} text="right">
-                      {item.before}{item.unit}
+                    <Text
+                      fontSize="$1"
+                      fontFamily="$mono"
+                      color="$ink"
+                      width={54}
+                      text="right"
+                      shrink={0}
+                      $platform-web={TABULAR}
+                    >
+                      {item.after}
+                      {item.unit}
                     </Text>
                   </XStack>
-                ) : null}
-                <XStack items="center" gap="$3">
-                  <Text fontSize="$1" color="$quiet" width={48}>
-                    {item.before > 0 ? t('After') : t('Share')}
-                  </Text>
-                  <YStack flex={1} height={8} rounded={999} bg="$hover" overflow="hidden">
-                    <YStack
-                      height={8}
-                      rounded={999}
-                      width={`${Math.max(2, afterPct)}%`}
-                      bg="var(--art-tide)"
-                    />
-                  </YStack>
-                  <Text fontSize="$1" fontFamily="$mono" color="$ink" width={54} text="right">
-                    {item.after}{item.unit}
-                  </Text>
-                </XStack>
-              </YStack>
-            )
-          })}
-        </YStack>
-        <Text fontSize="$1" color="$quiet">
+                </YStack>
+              )
+            })}
+          </YStack>
+        )}
+        <Text fontSize="$1" color="$faint">
           {comparison.caption}
         </Text>
       </YStack>
 
-      {/* Structured Canonical Experiment Ledger Table */}
+      {/* Structured Canonical Experiment Ledger Table (responsive across 390px–1440px) */}
       <YStack
         data-slot="briefing-ledger-table"
         p="$4"
@@ -478,13 +546,15 @@ export function ResearchBriefingPanels({
         borderColor="$edge"
         bg="$panel"
         gap="$3"
+        minW={0}
+        maxW="100%"
       >
         <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
-          <YStack gap={2}>
+          <YStack gap={2} flex={1} minW={200}>
             <Text fontSize="$3" fontWeight="600" color="$ink">
               {t('Canonical experiment ledger')}
             </Text>
-            <Text fontSize="$1" color="$quiet">
+            <Text fontSize="$1" color="$faint">
               {t('Click any recorded experiment to inspect raw attempts, provenance, and SHA-256 artifacts')}
             </Text>
           </YStack>
@@ -495,32 +565,11 @@ export function ResearchBriefingPanels({
         </XStack>
 
         {ledgerRows.length === 0 ? (
-          <Text fontSize="$2" color="$quiet">
+          <Text fontSize="$2" color="$faint">
             {t('No experiments recorded in this project yet.')}
           </Text>
         ) : (
-          <YStack>
-            <XStack
-              py="$2"
-              borderBottomWidth={1}
-              borderColor="$edge"
-              gap="$3"
-              items="center"
-            >
-              <Text fontSize="$1" fontWeight="600" color="$quiet" width={92}>
-                {t('Kind')}
-              </Text>
-              <Text fontSize="$1" fontWeight="600" color="$quiet" flex={1.2} minW={120}>
-                {t('Experiment')}
-              </Text>
-              <Text fontSize="$1" fontWeight="600" color="$quiet" width={110}>
-                {t('Result')}
-              </Text>
-              <Text fontSize="$1" fontWeight="600" color="$quiet" flex={1.6} minW={160}>
-                {t('Scientific note')}
-              </Text>
-            </XStack>
-
+          <YStack gap="$1.5" minW={0}>
             {ledgerRows.map((exp) => {
               const v = classifyVerdict(exp)
               const tier = typeof exp.meta?.evidence_tier === 'string' ? exp.meta.evidence_tier : null
@@ -537,18 +586,21 @@ export function ResearchBriefingPanels({
                   render="button"
                   data-slot={`ledger-row-${exp.id}`}
                   onClick={() => onInspectExperiment(exp)}
-                  py="$2.5"
-                  px="$1.5"
-                  borderBottomWidth={1}
+                  p="$2.5"
+                  rounded="$3"
+                  borderWidth={1}
                   borderColor="$edge"
-                  gap="$3"
+                  gap="$2.5"
                   items="center"
-                  bg="transparent"
+                  flexWrap="wrap"
+                  bg="$sunken"
                   cursor="pointer"
                   hoverStyle={{ bg: '$hover' }}
+                  minW={0}
+                  maxW="100%"
                   $platform-web={{ textAlign: 'left', width: '100%' }}
                 >
-                  <YStack width={92} gap={2} shrink={0}>
+                  <YStack flexBasis={88} minW={0} gap={2} shrink={0}>
                     <Text fontSize="$1" fontFamily="$mono" fontWeight="600" color="$ink" numberOfLines={1}>
                       {exp.kind}
                     </Text>
@@ -559,7 +611,7 @@ export function ResearchBriefingPanels({
                           ? 'var(--state-success)'
                           : v === 'refuted'
                             ? 'var(--state-error)'
-                            : '$quiet'
+                            : '$faint'
                       }
                       numberOfLines={1}
                     >
@@ -567,25 +619,32 @@ export function ResearchBriefingPanels({
                     </Text>
                   </YStack>
 
-                  <YStack flex={1.2} minW={120} gap={2}>
+                  <YStack flex={1} flexBasis={140} minW={0} gap={2}>
                     <Text fontSize="$2" fontWeight="500" color="$ink" numberOfLines={1}>
                       {exp.subject}
                     </Text>
-                    <Text fontSize="$1" fontFamily="$mono" color="$quiet" numberOfLines={1}>
+                    <Text fontSize="$1" fontFamily="$mono" color="$faint" numberOfLines={1}>
                       {exp.task}
                     </Text>
                   </YStack>
 
-                  <YStack width={110} gap={2} shrink={0}>
-                    <Text fontSize="$2" fontFamily="$mono" fontWeight="600" color="$ink" numberOfLines={1}>
+                  <YStack flexBasis={96} minW={0} gap={2} shrink={0}>
+                    <Text
+                      fontSize="$2"
+                      fontFamily="$mono"
+                      fontWeight="600"
+                      color="$ink"
+                      numberOfLines={1}
+                      $platform-web={TABULAR}
+                    >
                       {formatCompactValue(exp.value, exp.metric)}
                     </Text>
-                    <Text fontSize="$1" fontFamily="$mono" color="$quiet" numberOfLines={1}>
+                    <Text fontSize="$1" fontFamily="$mono" color="$faint" numberOfLines={1}>
                       {exp.metric}
                     </Text>
                   </YStack>
 
-                  <Text fontSize="$2" color="$soft" flex={1.6} minW={160} numberOfLines={2}>
+                  <Text fontSize="$2" color="$soft" flex={1.5} flexBasis={180} minW={0} numberOfLines={2}>
                     {note}
                   </Text>
                 </XStack>
@@ -595,7 +654,7 @@ export function ResearchBriefingPanels({
         )}
       </YStack>
 
-      {/* Qualification & Release Gates Checklist */}
+      {/* Confirmatory Qualification Criteria Checklist (strictly from live backend records) */}
       <YStack
         data-slot="briefing-release-gates"
         p="$4"
@@ -604,47 +663,64 @@ export function ResearchBriefingPanels({
         borderColor="$edge"
         bg="$panel"
         gap="$3"
+        minW={0}
+        maxW="100%"
       >
-        <XStack items="center" justify="space-between" gap="$2">
+        <XStack items="center" justify="space-between" flexWrap="wrap" gap="$2">
           <Text fontSize="$3" fontWeight="600" color="$ink">
-            {gates.title}
+            {criteria.title}
           </Text>
-          <Text fontSize="$1" fontFamily="$mono" color="$quiet" data-slot="gates-qualified-count">
-            {gates.passed}/{gates.total} {t('qualified')}
-          </Text>
+          {criteria.total > 0 ? (
+            <Text
+              fontSize="$1"
+              fontFamily="$mono"
+              color="$soft"
+              data-slot="gates-qualified-count"
+              $platform-web={TABULAR}
+            >
+              {criteria.passed}/{criteria.total} {t('qualified')}
+            </Text>
+          ) : null}
         </XStack>
 
-        <YStack>
-          {gates.items.map((gate, idx) => (
-            <XStack
-              key={gate.id}
-              data-slot={`release-gate-${gate.id}`}
-              py="$2.5"
-              borderTopWidth={idx === 0 ? 1 : 0}
-              borderBottomWidth={1}
-              borderColor="$edge"
-              items="center"
-              justify="space-between"
-              gap="$3"
-            >
-              <XStack items="center" gap="$2.5" flex={1} minW={0}>
-                {gate.status === 'qualified' ? (
-                  <CheckCircle2 size={15} color="var(--state-success)" aria-hidden />
-                ) : gate.status === 'blocked' ? (
-                  <ShieldAlert size={15} color="var(--state-error)" aria-hidden />
-                ) : (
-                  <Circle size={15} opacity={0.45} aria-hidden />
-                )}
-                <Text fontSize="$2" color="$ink" numberOfLines={2} flex={1}>
-                  {gate.label}
+        {criteria.items.length === 0 ? (
+          <Text fontSize="$2" color="$faint">
+            {t('No confirmatory qualification criteria recorded in /v1/research/experiments yet.')}
+          </Text>
+        ) : (
+          <YStack>
+            {criteria.items.map((gate, idx) => (
+              <XStack
+                key={gate.id}
+                data-slot={`release-gate-${gate.id}`}
+                py="$2.5"
+                borderTopWidth={idx === 0 ? 1 : 0}
+                borderBottomWidth={1}
+                borderColor="$edge"
+                items="center"
+                justify="space-between"
+                flexWrap="wrap"
+                gap="$2"
+              >
+                <XStack items="center" gap="$2.5" flex={1} minW={0}>
+                  {gate.status === 'qualified' ? (
+                    <CheckCircle2 size={15} color="var(--state-success)" aria-hidden />
+                  ) : gate.status === 'blocked' ? (
+                    <ShieldAlert size={15} color="var(--state-error)" aria-hidden />
+                  ) : (
+                    <Circle size={15} opacity={0.45} aria-hidden />
+                  )}
+                  <Text fontSize="$2" color="$ink" numberOfLines={2} flex={1} minW={0}>
+                    {gate.label}
+                  </Text>
+                </XStack>
+                <Text fontSize="$1" fontFamily="$mono" color="$soft" shrink={0} $platform-web={TABULAR}>
+                  {gate.target}
                 </Text>
               </XStack>
-              <Text fontSize="$1" fontFamily="$mono" color="$quiet" shrink={0}>
-                {gate.target}
-              </Text>
-            </XStack>
-          ))}
-        </YStack>
+            ))}
+          </YStack>
+        )}
       </YStack>
     </YStack>
   )
