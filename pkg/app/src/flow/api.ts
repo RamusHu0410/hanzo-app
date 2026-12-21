@@ -2,6 +2,7 @@ import { api } from '../lib/api'
 import { bearer, org as currentOrg } from '../lib/session'
 import { seedInitialFlows } from './templates'
 import {
+  describeCron,
   FLOW_STUDIO_URL,
   flowMcpSlug,
   isEmbeddingNode,
@@ -17,6 +18,7 @@ import {
   type FlowRunRecord,
   type FlowStepResult,
   type PlaygroundSession,
+  type ScheduledFlowItem,
 } from './types'
 
 const STORAGE_FLOWS_PREFIX = 'hanzo.flow.definitions.v2.'
@@ -215,12 +217,62 @@ function fromRemoteRecord(rec: RemoteFlowRecord): FlowDefinition | null {
   }
 }
 
+const AUTOPILOT_PREFIXES = ['/v1/autopilot', '/v1/auto'] as const
+const MAX_AUTOMATION_RUN_QUERIES = 10
+
+/**
+ * Calls the live Autopilot API, trying `/v1/autopilot<subpath>` first and
+ * falling back to `/v1/auto<subpath>` on HTTP 404.
+ */
+async function fetchAutopilot(subpath: string, init?: RequestInit): Promise<Response> {
+  const path = subpath.startsWith('/') ? subpath : `/${subpath}`
+  const primary = await fetch(`${api()}${AUTOPILOT_PREFIXES[0]}${path}`, init)
+  if (primary.status !== 404) return primary
+  return fetch(`${api()}${AUTOPILOT_PREFIXES[1]}${path}`, init)
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function nonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function extractRecordList(body: unknown, keys: readonly string[]): Record<string, unknown>[] {
+  if (Array.isArray(body)) {
+    return body.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
+  }
+  const obj = asRecord(body)
+  if (!obj) return []
+  for (const key of keys) {
+    const candidate = obj[key]
+    if (Array.isArray(candidate)) {
+      return candidate.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
+    }
+  }
+  return []
+}
+
+function isFlowFallbackStatus(status: number): boolean {
+  return status === 400 || status === 404 || status === 405 || status === 502 || status === 503 || status === 504
+}
+
 export interface FlowCloudStatus {
   reachable: boolean
   version?: string
+  backend?: 'flow' | 'autopilot'
 }
 
-/** Probes live `GET /v1/flow/status` on Hanzo Cloud (`api.hanzo.ai/v1`). */
+/**
+ * Probes live `GET /v1/flow/status` on Hanzo Cloud (`api.hanzo.ai/v1`).
+ * Recognizes both native `hanzo-flow-go` (`{ engine, durable, scheduler }`)
+ * and `{ reachable, version }` payloads. When `/v1/flow/status` returns 404 or
+ * is unavailable, falls back to the live Autopilot API
+ * (`/v1/autopilot/flows` -> `/v1/auto/flows`, then `/home`).
+ */
 export async function getFlowCloudStatus(signal?: AbortSignal): Promise<FlowCloudStatus> {
   if (!bearer()) return { reachable: false }
   try {
@@ -229,32 +281,83 @@ export async function getFlowCloudStatus(signal?: AbortSignal): Promise<FlowClou
       headers: flowHeaders(false),
       signal,
     })
-    if (!res.ok) return { reachable: false }
-    const body = (await res.json().catch(() => null)) as FlowCloudStatus | null
-    return { reachable: Boolean(body?.reachable), version: body?.version }
-  } catch {
-    return { reachable: false }
+    if (res.ok) {
+      const body = (await res.json().catch(() => null)) as {
+        reachable?: boolean
+        durable?: boolean
+        engine?: string
+        schema?: string
+        version?: string
+      } | null
+      if (body?.reachable || body?.durable || nonEmptyString(body?.engine)) {
+        return {
+          reachable: true,
+          version: nonEmptyString(body?.version) || nonEmptyString(body?.engine) || undefined,
+          backend: 'flow',
+        }
+      }
+    } else if (res.status === 401 || res.status === 403) {
+      return { reachable: false }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return { reachable: false }
   }
+
+  for (const probePath of ['/flows', '/home'] as const) {
+    try {
+      const res = await fetchAutopilot(probePath, {
+        method: 'GET',
+        headers: flowHeaders(false),
+        signal,
+      })
+      if (res.ok) {
+        const body = asRecord(await res.json().catch(() => null))
+        const version = nonEmptyString(body?.version) || undefined
+        return { reachable: true, backend: 'autopilot', ...(version ? { version } : {}) }
+      }
+      if (res.status === 401 || res.status === 403) return { reachable: false }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return { reachable: false }
+    }
+  }
+
+  return { reachable: false }
 }
 
 /**
  * Loads workflows from localStorage immediately and merges remote
  * `GET /v1/flow/workflows` definitions when authenticated via Hanzo IAM.
+ * Falls back to Autopilot (`GET /v1/autopilot/flows` -> `GET /v1/auto/flows`)
+ * when `/v1/flow/workflows` returns 404/unavailable.
  * Never throws on offline or unauthenticated sessions.
  */
 export async function syncLoadFlows(orgId?: string | null, signal?: AbortSignal): Promise<FlowSyncResult> {
   const local = readLocalFlows(orgId)
   if (!bearer()) return { flows: local, source: 'local' }
   try {
-    const res = await fetch(`${api()}/v1/flow/workflows?page=1&size=100`, {
+    let res = await fetch(`${api()}/v1/flow/workflows?page=1&size=100`, {
       method: 'GET',
       headers: flowHeaders(false),
       signal,
     })
+    if (!res.ok && isFlowFallbackStatus(res.status)) {
+      res = await fetch(`${api()}/v1/flows`, {
+        method: 'GET',
+        headers: flowHeaders(false),
+        signal,
+      })
+    }
+    if (!res.ok && isFlowFallbackStatus(res.status)) {
+      res = await fetchAutopilot('/flows', {
+        method: 'GET',
+        headers: flowHeaders(false),
+        signal,
+      })
+    }
     if (!res.ok) return { flows: local, source: 'local' }
     const body = (await res.json().catch(() => null)) as
       | RemoteFlowRecord[]
-      | { items?: RemoteFlowRecord[]; workflows?: RemoteFlowRecord[]; data?: RemoteFlowRecord[] }
+      | { items?: RemoteFlowRecord[]; workflows?: RemoteFlowRecord[]; flows?: RemoteFlowRecord[]; data?: RemoteFlowRecord[] }
       | null
     const rawList = Array.isArray(body)
       ? body
@@ -262,9 +365,11 @@ export async function syncLoadFlows(orgId?: string | null, signal?: AbortSignal)
         ? body.items
         : Array.isArray(body?.workflows)
           ? body.workflows
-          : Array.isArray(body?.data)
-            ? body.data
-            : []
+          : Array.isArray(body?.flows)
+            ? body.flows
+            : Array.isArray(body?.data)
+              ? body.data
+              : []
     const validRemote = rawList
       .map((rec) => fromRemoteRecord(rec))
       .filter((f): f is FlowDefinition => f !== null)
@@ -285,6 +390,748 @@ export async function syncLoadFlows(orgId?: string | null, signal?: AbortSignal)
   } catch {
     return { flows: local, source: 'local' }
   }
+}
+
+// ── Live Autopilot Scheduled Flows, Automations & Runs (`/v1/autopilot` -> `/v1/auto`) ──
+
+const WEEKDAY_TO_CRON: Record<string, { num: string; label: string }> = {
+  sun: { num: '0', label: 'Sundays' },
+  sunday: { num: '0', label: 'Sundays' },
+  mon: { num: '1', label: 'Mondays' },
+  monday: { num: '1', label: 'Mondays' },
+  tue: { num: '2', label: 'Tuesdays' },
+  tuesday: { num: '2', label: 'Tuesdays' },
+  wed: { num: '3', label: 'Wednesdays' },
+  wednesday: { num: '3', label: 'Wednesdays' },
+  thu: { num: '4', label: 'Thursdays' },
+  thursday: { num: '4', label: 'Thursdays' },
+  fri: { num: '5', label: 'Fridays' },
+  friday: { num: '5', label: 'Fridays' },
+  sat: { num: '6', label: 'Saturdays' },
+  saturday: { num: '6', label: 'Saturdays' },
+}
+
+interface ParsedAutopilotSchedule {
+  hasSchedule: boolean
+  cron: string
+  scheduleLabel: string
+  timezone: string
+}
+
+function parseClockTime(at: string): { hour: number; minute: number; text: string } | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(at.trim())
+  if (!m) return null
+  const hour = Number(m[1])
+  const minute = Number(m[2])
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
+  return {
+    hour,
+    minute,
+    text: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  }
+}
+
+function parseAutopilotSchedule(rawSchedule: unknown, fallbackTz = 'UTC'): ParsedAutopilotSchedule {
+  if (typeof rawSchedule === 'string' && rawSchedule.trim()) {
+    const expr = rawSchedule.trim()
+    const info = describeCron(expr)
+    return {
+      hasSchedule: true,
+      cron: expr,
+      scheduleLabel: info.valid ? info.human : expr,
+      timezone: fallbackTz || 'UTC',
+    }
+  }
+
+  const s = asRecord(rawSchedule)
+  if (!s) {
+    return { hasSchedule: false, cron: 'manual', scheduleLabel: 'Manual', timezone: fallbackTz || 'UTC' }
+  }
+
+  const timezone = nonEmptyString(s.tz) || nonEmptyString(s.timezone) || fallbackTz || 'UTC'
+  const cronExpr = nonEmptyString(s.cron) || nonEmptyString(s.cronExpression)
+  if (cronExpr) {
+    const info = describeCron(cronExpr)
+    return {
+      hasSchedule: true,
+      cron: cronExpr,
+      scheduleLabel: info.valid ? info.human : `Cron: ${cronExpr}`,
+      timezone,
+    }
+  }
+
+  const kind = nonEmptyString(s.kind).toLowerCase()
+  const at = nonEmptyString(s.at)
+  const clock = parseClockTime(at)
+
+  if (kind === 'daily') {
+    const hr = clock?.hour ?? 9
+    const min = clock?.minute ?? 0
+    const timeText = clock?.text ?? '09:00'
+    return {
+      hasSchedule: true,
+      cron: `${min} ${hr} * * *`,
+      scheduleLabel: `Daily at ${timeText}`,
+      timezone,
+    }
+  }
+  if (kind === 'weekdays') {
+    const hr = clock?.hour ?? 9
+    const min = clock?.minute ?? 0
+    const timeText = clock?.text ?? '09:00'
+    return {
+      hasSchedule: true,
+      cron: `${min} ${hr} * * 1-5`,
+      scheduleLabel: `Weekdays at ${timeText}`,
+      timezone,
+    }
+  }
+  if (kind === 'hourly') {
+    const min = clock?.minute ?? 0
+    return {
+      hasSchedule: true,
+      cron: `${min} * * * *`,
+      scheduleLabel: min === 0 ? 'Every hour on the hour' : `Every hour at :${String(min).padStart(2, '0')}`,
+      timezone,
+    }
+  }
+  if (kind === 'weekly') {
+    const dayKey = nonEmptyString(s.day).toLowerCase()
+    const day = WEEKDAY_TO_CRON[dayKey] ?? { num: '1', label: 'Mondays' }
+    const hr = clock?.hour ?? 9
+    const min = clock?.minute ?? 0
+    const timeText = clock?.text ?? '09:00'
+    return {
+      hasSchedule: true,
+      cron: `${min} ${hr} * * ${day.num}`,
+      scheduleLabel: `${day.label} at ${timeText}`,
+      timezone,
+    }
+  }
+  if (kind === 'once') {
+    return {
+      hasSchedule: true,
+      cron: at ? `once ${at}` : 'once',
+      scheduleLabel: at ? `Once (${at})` : 'Once',
+      timezone,
+    }
+  }
+
+  return { hasSchedule: false, cron: 'manual', scheduleLabel: 'Manual', timezone }
+}
+
+function parseAutopilotFlowSchedule(rec: Record<string, unknown>): ParsedAutopilotSchedule {
+  const topTz = nonEmptyString(rec.timezone) || nonEmptyString(rec.tz) || 'UTC'
+  const direct = parseAutopilotSchedule(rec.schedule ?? rec.cron ?? rec.cronExpression, topTz)
+  if (direct.hasSchedule) return direct
+
+  const version = asRecord(rec.version)
+  const trigger = asRecord(version?.trigger) ?? asRecord(rec.trigger)
+  if (!trigger) return direct
+
+  const settings = asRecord(trigger.settings)
+  const input = asRecord(settings?.input)
+  const triggerTz = nonEmptyString(input?.timezone) || nonEmptyString(settings?.timezone) || topTz
+  const triggerCron =
+    nonEmptyString(input?.cronExpression) ||
+    nonEmptyString(input?.cron) ||
+    nonEmptyString(settings?.cronExpression) ||
+    nonEmptyString(settings?.cron) ||
+    nonEmptyString(trigger.cron)
+  if (triggerCron) {
+    return parseAutopilotSchedule(triggerCron, triggerTz)
+  }
+
+  const pieceName = (nonEmptyString(settings?.pieceName) || nonEmptyString(trigger.pieceName)).toLowerCase()
+  const triggerName = (nonEmptyString(settings?.triggerName) || nonEmptyString(trigger.triggerName)).toLowerCase()
+  if (pieceName.includes('schedule') || triggerName.startsWith('every_') || triggerName === 'cron_expression') {
+    if (triggerName === 'every_hour') {
+      return parseAutopilotSchedule({ kind: 'hourly', tz: triggerTz }, triggerTz)
+    }
+    if (triggerName === 'every_day') {
+      const hour = typeof input?.hour_of_the_day === 'number' ? input.hour_of_the_day : 9
+      return parseAutopilotSchedule({ kind: 'daily', at: `${String(hour).padStart(2, '0')}:00`, tz: triggerTz }, triggerTz)
+    }
+    if (triggerName === 'every_week') {
+      const hour = typeof input?.hour_of_the_day === 'number' ? input.hour_of_the_day : 9
+      const dow = typeof input?.day_of_the_week === 'number' ? input.day_of_the_week : 1
+      return parseAutopilotSchedule(`0 ${hour} * * ${dow}`, triggerTz)
+    }
+    if (triggerName === 'every_x_minutes') {
+      const mins = typeof input?.minutes === 'number' && input.minutes > 0 ? input.minutes : 15
+      return parseAutopilotSchedule(`*/${mins} * * * *`, triggerTz)
+    }
+    return {
+      hasSchedule: true,
+      cron: triggerName || 'schedule',
+      scheduleLabel: triggerName ? triggerName.replace(/_/g, ' ') : 'Scheduled',
+      timezone: triggerTz,
+    }
+  }
+
+  return direct
+}
+
+function extractAutopilotName(rec: Record<string, unknown>, fallback = 'Untitled flow'): string {
+  const version = asRecord(rec.version)
+  return (
+    nonEmptyString(rec.displayName) ||
+    nonEmptyString(rec.name) ||
+    nonEmptyString(rec.title) ||
+    nonEmptyString(version?.displayName) ||
+    nonEmptyString(version?.name) ||
+    nonEmptyString(rec.id) ||
+    fallback
+  )
+}
+
+function parseEnabledState(rec: Record<string, unknown>, defaultEnabled: boolean): boolean {
+  if (typeof rec.enabled === 'boolean') return rec.enabled
+  const status = nonEmptyString(rec.status).toUpperCase()
+  if (status === 'ENABLED' || status === 'ACTIVE') return true
+  if (status === 'DISABLED' || status === 'PAUSED' || status === 'DRAFT') return false
+  const sched = asRecord(rec.schedule)
+  if (sched && typeof sched.enabled === 'boolean') return sched.enabled
+  return defaultEnabled
+}
+
+export interface ScheduledItemsResult {
+  items: ScheduledFlowItem[]
+  source: 'autopilot' | 'local'
+}
+
+/**
+ * Loads live scheduled automations (`/v1/autopilot/automations` -> `/v1/auto/automations`)
+ * and enabled scheduled flows (`/v1/autopilot/flows` -> `/v1/auto/flows`).
+ */
+export async function listScheduledItems(signal?: AbortSignal): Promise<ScheduledItemsResult> {
+  if (!bearer()) return { items: [], source: 'local' }
+
+  const [nativeFlowsRes, autoRes, flowsRes] = await Promise.all([
+    fetch(`${api()}/v1/flows`, { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+    fetchAutopilot('/automations', { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+    fetchAutopilot('/flows', { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+  ])
+
+  let anyOk = false
+  const items: ScheduledFlowItem[] = []
+  const seen = new Set<string>()
+
+  if (nativeFlowsRes?.ok) {
+    anyOk = true
+    const body = await nativeFlowsRes.json().catch(() => null)
+    const rows = extractRecordList(body, ['items', 'data', 'flows'])
+    for (const rec of rows) {
+      const id = nonEmptyString(rec.id)
+      if (!id || seen.has(id)) continue
+      const dataObj = asRecord(rec.data)
+      const varsObj = asRecord(dataObj?.variables)
+      const nodes = Array.isArray(dataObj?.nodes) ? dataObj.nodes.map(asRecord) : []
+      const trigNode = nodes.find((n) => n?.type === 'trigger')
+      const trigData = asRecord(trigNode?.data)
+      const cron = nonEmptyString(varsObj?.schedule_cron) || nonEmptyString(trigData?.cron)
+      if (!cron) continue
+      const tz = nonEmptyString(varsObj?.schedule_tz) || nonEmptyString(trigData?.timezone) || 'UTC'
+      const parsed = parseAutopilotSchedule({ kind: 'cron', cron, tz }, tz)
+      const enabled = typeof rec.enabled === 'boolean' ? rec.enabled : parseEnabledState(rec, false)
+      seen.add(id)
+      items.push({
+        id,
+        source: 'autopilot_flow',
+        name: nonEmptyString(rec.name) || id,
+        description: nonEmptyString(rec.description) || undefined,
+        cron: parsed.cron,
+        scheduleLabel: parsed.scheduleLabel,
+        timezone: parsed.timezone,
+        enabled,
+        nextRunAt: nonEmptyString(rec.next) || null,
+        lastRunAt: nonEmptyString(rec.lastRunAt) || null,
+      })
+    }
+  }
+
+  if (autoRes?.ok) {
+    anyOk = true
+    const body = await autoRes.json().catch(() => null)
+    const rows = extractRecordList(body, ['data', 'automations', 'items'])
+    for (const rec of rows) {
+      const id = nonEmptyString(rec.id)
+      if (!id || seen.has(id)) continue
+      const parsed = parseAutopilotSchedule(rec.schedule, nonEmptyString(rec.timezone) || nonEmptyString(rec.tz) || 'UTC')
+      const nextRunAt = nonEmptyString(rec.next) || nonEmptyString(rec.nextRunAt) || nonEmptyString(rec.next_run_at) || null
+      if (!parsed.hasSchedule && !nextRunAt) continue
+      const last = asRecord(rec.last)
+      seen.add(id)
+      items.push({
+        id,
+        source: 'automation',
+        name: extractAutopilotName(rec, id),
+        description: nonEmptyString(rec.description) || nonEmptyString(rec.instructions) || undefined,
+        cron: parsed.cron,
+        scheduleLabel: parsed.scheduleLabel,
+        timezone: parsed.timezone,
+        enabled: parseEnabledState(rec, true),
+        nextRunAt,
+        lastRunAt: nonEmptyString(last?.at) || nonEmptyString(rec.lastRunAt) || nonEmptyString(rec.last_run_at) || null,
+        lastRunStatus: nonEmptyString(last?.status) || null,
+      })
+    }
+  }
+
+  if (flowsRes?.ok) {
+    anyOk = true
+    const body = await flowsRes.json().catch(() => null)
+    const rows = extractRecordList(body, ['data', 'flows', 'items'])
+    for (const rec of rows) {
+      const id = nonEmptyString(rec.id)
+      if (!id || seen.has(id)) continue
+      const parsed = parseAutopilotFlowSchedule(rec)
+      const enabled = parseEnabledState(rec, true)
+      if (!parsed.hasSchedule || !enabled) continue
+      seen.add(id)
+      items.push({
+        id,
+        source: 'autopilot_flow',
+        name: extractAutopilotName(rec, id),
+        description: nonEmptyString(rec.description) || undefined,
+        cron: parsed.cron,
+        scheduleLabel: parsed.scheduleLabel,
+        timezone: parsed.timezone,
+        enabled,
+        nextRunAt: nonEmptyString(rec.next) || nonEmptyString(rec.nextRunAt) || nonEmptyString(rec.next_run_at) || null,
+        lastRunAt: nonEmptyString(rec.lastRunAt) || nonEmptyString(rec.last_run_at) || null,
+      })
+    }
+  }
+
+  return { items, source: anyOk ? 'autopilot' : 'local' }
+}
+
+/**
+ * Toggles an Autopilot automation (`PATCH /v1/autopilot|auto/automations/{id}`)
+ * or flow (`PATCH /v1/autopilot|auto/flows/{id}`).
+ */
+export async function toggleScheduledItem(
+  item: Pick<ScheduledFlowItem, 'id' | 'source'>,
+  enabled: boolean,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!bearer()) return false
+  const seg = encodeURIComponent(item.id)
+  if (item.source === 'automation') {
+    const res = await fetchAutopilot(`/automations/${seg}`, {
+      method: 'PATCH',
+      headers: flowHeaders(true),
+      body: JSON.stringify({ enabled }),
+      signal,
+    })
+    return res.ok
+  }
+  if (item.source === 'autopilot_flow') {
+    const status = enabled ? 'ENABLED' : 'DISABLED'
+    let res = await fetchAutopilot(`/flows/${seg}`, {
+      method: 'PATCH',
+      headers: flowHeaders(true),
+      body: JSON.stringify({ enabled, status }),
+      signal,
+    })
+    if (res.status === 405) {
+      res = await fetchAutopilot(`/flows/${seg}`, {
+        method: 'POST',
+        headers: flowHeaders(true),
+        body: JSON.stringify({ type: 'CHANGE_STATUS', request: { status } }),
+        signal,
+      })
+    }
+    return res.ok
+  }
+  return false
+}
+
+function normalizeRemoteRunStatus(rawStatus: unknown): {
+  status: FlowRunRecord['status']
+  remoteStatus: string
+} {
+  const s = nonEmptyString(rawStatus).toLowerCase()
+  switch (s) {
+    case 'succeeded':
+    case 'success':
+    case 'completed':
+    case 'done':
+    case 'ok':
+      return { status: 'completed', remoteStatus: s === 'completed' ? 'completed' : 'succeeded' }
+    case 'running':
+    case 'in_progress':
+    case 'queued':
+    case 'pending':
+    case 'started':
+      return { status: 'running', remoteStatus: s === 'queued' || s === 'pending' ? s : 'running' }
+    case 'paused':
+    case 'review':
+    case 'waiting_approval':
+    case 'waiting':
+      return { status: 'waiting_approval', remoteStatus: s }
+    case 'rejected':
+    case 'cancelled':
+    case 'canceled':
+    case 'stopped':
+    case 'skipped':
+      return { status: 'rejected', remoteStatus: s }
+    case 'failed':
+    case 'error':
+    case 'timeout':
+    case 'internal_error':
+    case 'quota_exceeded':
+    case 'refused':
+    default:
+      return { status: 'failed', remoteStatus: s || 'failed' }
+  }
+}
+
+function normalizeRemoteTrigger(rawTrigger: unknown, defaultTrigger: FlowRunRecord['trigger']): FlowRunRecord['trigger'] {
+  const t = nonEmptyString(rawTrigger).toLowerCase()
+  if (t === 'schedule' || t === 'scheduled' || t === 'cron') return 'schedule'
+  if (t === 'webhook' || t === 'hook' || t === 'event') return 'webhook'
+  if (t === 'playground' || t === 'chat') return 'playground'
+  if (t === 'manual' || t === 'testing') return 'manual'
+  return defaultTrigger
+}
+
+function parseRemoteRunSteps(rawSteps: unknown): FlowStepResult[] {
+  if (!Array.isArray(rawSteps)) return []
+  const out: FlowStepResult[] = []
+  for (let i = 0; i < rawSteps.length; i++) {
+    const s = asRecord(rawSteps[i])
+    if (!s) continue
+    const rawStatus = nonEmptyString(s.status).toLowerCase()
+    const status: FlowStepResult['status'] =
+      rawStatus === 'succeeded' || rawStatus === 'success' || rawStatus === 'completed'
+        ? 'success'
+        : rawStatus === 'running'
+          ? 'running'
+          : rawStatus === 'skipped'
+            ? 'skipped'
+            : rawStatus === 'waiting_approval' || rawStatus === 'paused'
+              ? 'waiting_approval'
+              : rawStatus === 'rejected'
+                ? 'rejected'
+                : rawStatus === 'pending'
+                  ? 'pending'
+                  : 'error'
+    out.push({
+      nodeId: nonEmptyString(s.nodeId) || nonEmptyString(s.id) || `step_${i + 1}`,
+      nodeTitle: nonEmptyString(s.nodeTitle) || nonEmptyString(s.name) || nonEmptyString(s.title) || `Step ${i + 1}`,
+      kind: 'action',
+      status,
+      input: typeof s.input === 'string' ? s.input : undefined,
+      output: typeof s.output === 'string' ? s.output : undefined,
+      error: typeof s.error === 'string' ? s.error : undefined,
+      durationMs: typeof s.durationMs === 'number' && Number.isFinite(s.durationMs) ? Math.round(s.durationMs) : undefined,
+    })
+  }
+  return out
+}
+
+function fromRemoteRunRecord(
+  rec: Record<string, unknown>,
+  nameById: ReadonlyMap<string, string>,
+  opts: {
+    source: 'flow' | 'autopilot'
+    fallbackFlowId?: string
+    fallbackFlowName?: string
+    defaultTrigger?: FlowRunRecord['trigger']
+  },
+): FlowRunRecord | null {
+  const id = nonEmptyString(rec.id) || nonEmptyString(rec.runId) || nonEmptyString(rec.run_id)
+  if (!id) return null
+
+  const flowId =
+    nonEmptyString(rec.flowId) ||
+    nonEmptyString(rec.flow_id) ||
+    nonEmptyString(rec.automationId) ||
+    nonEmptyString(rec.automation_id) ||
+    nonEmptyString(rec.automation) ||
+    nonEmptyString(rec.workflowId) ||
+    nonEmptyString(rec.workflow_id) ||
+    opts.fallbackFlowId ||
+    'autopilot'
+
+  const explicitName =
+    nonEmptyString(rec.flowDisplayName) ||
+    nonEmptyString(rec.flowName) ||
+    nonEmptyString(rec.flow_name) ||
+    nonEmptyString(rec.automationName) ||
+    nonEmptyString(rec.automation_name) ||
+    nonEmptyString(rec.displayName) ||
+    nonEmptyString(rec.title) ||
+    nonEmptyString(rec.name)
+
+  const enrichedName =
+    (explicitName && explicitName !== flowId ? explicitName : '') ||
+    nameById.get(flowId) ||
+    opts.fallbackFlowName ||
+    explicitName ||
+    flowId
+
+  const { status, remoteStatus } = normalizeRemoteRunStatus(rec.status ?? rec.state)
+  const startedAt =
+    nonEmptyString(rec.startTime) ||
+    nonEmptyString(rec.startedAt) ||
+    nonEmptyString(rec.started_at) ||
+    nonEmptyString(rec.started) ||
+    nonEmptyString(rec.at) ||
+    nonEmptyString(rec.created) ||
+    nonEmptyString(rec.createdAt) ||
+    new Date().toISOString()
+
+  const finishedAt =
+    nonEmptyString(rec.finishTime) ||
+    nonEmptyString(rec.finishedAt) ||
+    nonEmptyString(rec.finished_at) ||
+    nonEmptyString(rec.finished) ||
+    undefined
+
+  let durationMs: number | undefined
+  const rawDuration = rec.durationMs ?? rec.duration_ms ?? rec.duration
+  if (typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration > 0) {
+    durationMs = Math.round(rawDuration)
+  } else if (startedAt && finishedAt) {
+    const startMs = Date.parse(startedAt)
+    const finishMs = Date.parse(finishedAt)
+    if (Number.isFinite(startMs) && Number.isFinite(finishMs) && finishMs >= startMs) {
+      durationMs = Math.max(1, finishMs - startMs)
+    }
+  }
+
+  const summary =
+    nonEmptyString(rec.summary) ||
+    nonEmptyString(rec.error) ||
+    nonEmptyString(rec.message) ||
+    undefined
+
+  let finalOutput: string | undefined
+  if (typeof rec.finalOutput === 'string' && rec.finalOutput.trim()) {
+    finalOutput = rec.finalOutput.trim()
+  } else if (typeof rec.output === 'string' && rec.output.trim()) {
+    finalOutput = rec.output.trim()
+  } else if (typeof rec.draft === 'string' && rec.draft.trim()) {
+    finalOutput = rec.draft.trim()
+  } else if (Array.isArray(rec.outputs)) {
+    const parts = rec.outputs.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    if (parts.length > 0) finalOutput = parts.join('\n')
+  }
+
+  return {
+    id,
+    flowId,
+    flowName: enrichedName,
+    trigger: normalizeRemoteTrigger(rec.trigger ?? rec.source, opts.defaultTrigger ?? 'schedule'),
+    status,
+    remoteStatus,
+    source: opts.source,
+    startedAt,
+    finishedAt,
+    durationMs,
+    steps: parseRemoteRunSteps(rec.steps),
+    summary,
+    finalOutput,
+  }
+}
+
+/**
+ * Triggers an immediate cloud run for an Autopilot automation
+ * (`POST /v1/autopilot|auto/automations/{id}/run`) or flow
+ * (`POST /v1/autopilot|auto/flows/{id}/run`).
+ */
+export async function triggerScheduledItemRun(
+  item: Pick<ScheduledFlowItem, 'id' | 'source' | 'name'>,
+  signal?: AbortSignal,
+): Promise<FlowRunRecord> {
+  const seg = encodeURIComponent(item.id)
+  const subpath = item.source === 'automation' ? `/automations/${seg}/run` : `/flows/${seg}/run`
+  const res = await fetchAutopilot(subpath, {
+    method: 'POST',
+    headers: flowHeaders(true),
+    body: JSON.stringify({}),
+    signal,
+  })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    throw formatCloudError(`Hanzo Autopilot (${subpath})`, res.status, errText)
+  }
+  const body = asRecord(await res.json().catch(() => null))
+  const runObj = asRecord(body?.run) ?? asRecord(body?.data) ?? body
+  const parsed =
+    runObj
+      ? fromRemoteRunRecord(runObj, new Map([[item.id, item.name]]), {
+          source: 'autopilot',
+          fallbackFlowId: item.id,
+          fallbackFlowName: item.name,
+          defaultTrigger: 'schedule',
+        })
+      : null
+  if (parsed) return parsed
+  return {
+    id: `auto_${Date.now().toString(36)}`,
+    flowId: item.id,
+    flowName: item.name,
+    trigger: 'schedule',
+    status: 'running',
+    remoteStatus: 'running',
+    source: 'autopilot',
+    startedAt: new Date().toISOString(),
+    steps: [],
+    summary: `Triggered ${item.name}`,
+  }
+}
+
+export interface FlowRunsSyncResult {
+  runs: FlowRunRecord[]
+  source: 'flow' | 'autopilot' | 'local'
+}
+
+/**
+ * Loads live cloud run history from `GET /v1/flow/runs`, falling back on
+ * 404/unavailable to the live Autopilot API (`GET /v1/autopilot/runs` ->
+ * `GET /v1/auto/runs` and `GET /v1/auto/automations/{id}/runs`), enriched with
+ * real flow and automation names, merged with local runs.
+ */
+export async function syncLoadRuns(
+  orgId?: string | null,
+  signal?: AbortSignal,
+): Promise<FlowRunsSyncResult> {
+  const local = readLocalRuns(orgId)
+  if (!bearer()) return { runs: local, source: 'local' }
+
+  const nameById = new Map<string, string>()
+  for (const f of readLocalFlows(orgId)) {
+    nameById.set(f.id, f.name)
+    if (f.remoteId) nameById.set(f.remoteId, f.name)
+  }
+
+  const mergeWithLocal = (remoteRuns: FlowRunRecord[]): FlowRunRecord[] => {
+    const byId = new Map<string, FlowRunRecord>()
+    for (const r of local) byId.set(r.id, r)
+    for (const r of remoteRuns) byId.set(r.id, r)
+    return [...byId.values()]
+      .sort((a, b) => Date.parse(b.startedAt || '0') - Date.parse(a.startedAt || '0'))
+      .slice(0, MAX_STORED_RUNS)
+  }
+
+  try {
+    const primary = await fetch(`${api()}/v1/flow/runs?page=1&size=50`, {
+      method: 'GET',
+      headers: flowHeaders(false),
+      signal,
+    })
+    if (primary.ok) {
+      const body = await primary.json().catch(() => null)
+      const rows = extractRecordList(body, ['items', 'runs', 'data'])
+      const parsed = rows
+        .map((r) => fromRemoteRunRecord(r, nameById, { source: 'flow', defaultTrigger: 'manual' }))
+        .filter((r): r is FlowRunRecord => r !== null)
+      return { runs: mergeWithLocal(parsed), source: 'flow' }
+    }
+    if (!isFlowFallbackStatus(primary.status)) {
+      return { runs: local, source: 'local' }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return { runs: local, source: 'local' }
+  }
+
+  // Fallback to Autopilot: fetch runs, flows, and automations in parallel for name enrichment.
+  const [runsRes, flowsRes, autoRes] = await Promise.all([
+    fetchAutopilot('/runs', { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+    fetchAutopilot('/flows', { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+    fetchAutopilot('/automations', { method: 'GET', headers: flowHeaders(false), signal }).catch(() => null),
+  ])
+
+  let anyAutopilotOk = false
+
+  if (flowsRes?.ok) {
+    anyAutopilotOk = true
+    const body = await flowsRes.json().catch(() => null)
+    for (const rec of extractRecordList(body, ['data', 'flows', 'items'])) {
+      const id = nonEmptyString(rec.id)
+      if (id) nameById.set(id, extractAutopilotName(rec, id))
+    }
+  }
+
+  const automations: Array<{ id: string; name: string; lastRunId: string }> = []
+  if (autoRes?.ok) {
+    anyAutopilotOk = true
+    const body = await autoRes.json().catch(() => null)
+    for (const rec of extractRecordList(body, ['data', 'automations', 'items'])) {
+      const id = nonEmptyString(rec.id)
+      if (!id) continue
+      const name = extractAutopilotName(rec, id)
+      nameById.set(id, name)
+      const last = asRecord(rec.last)
+      automations.push({ id, name, lastRunId: nonEmptyString(last?.id) })
+    }
+  }
+
+  const remoteRuns: FlowRunRecord[] = []
+  const seenRunIds = new Set<string>()
+
+  if (runsRes?.ok) {
+    anyAutopilotOk = true
+    const body = await runsRes.json().catch(() => null)
+    for (const rec of extractRecordList(body, ['data', 'runs', 'items'])) {
+      const parsed = fromRemoteRunRecord(rec, nameById, { source: 'autopilot', defaultTrigger: 'schedule' })
+      if (parsed && !seenRunIds.has(parsed.id)) {
+        seenRunIds.add(parsed.id)
+        remoteRuns.push(parsed)
+      }
+    }
+  }
+
+  // Also hydrate `/automations/{id}/runs` for automations with runs not already in `/runs`
+  // (or when `/runs` returned empty / unavailable).
+  const toQuery = (
+    remoteRuns.length === 0
+      ? automations
+      : automations.filter((a) => a.lastRunId && !seenRunIds.has(a.lastRunId))
+  ).slice(0, MAX_AUTOMATION_RUN_QUERIES)
+
+  if (toQuery.length > 0) {
+    const perAutoResults = await Promise.all(
+      toQuery.map(async (auto) => {
+        try {
+          const r = await fetchAutopilot(`/automations/${encodeURIComponent(auto.id)}/runs`, {
+            method: 'GET',
+            headers: flowHeaders(false),
+            signal,
+          })
+          if (!r.ok) return [] as FlowRunRecord[]
+          const body = await r.json().catch(() => null)
+          return extractRecordList(body, ['data', 'runs', 'items'])
+            .map((row) =>
+              fromRemoteRunRecord(row, nameById, {
+                source: 'autopilot',
+                fallbackFlowId: auto.id,
+                fallbackFlowName: auto.name,
+                defaultTrigger: 'schedule',
+              }),
+            )
+            .filter((item): item is FlowRunRecord => item !== null)
+        } catch {
+          return [] as FlowRunRecord[]
+        }
+      }),
+    )
+    for (const batch of perAutoResults) {
+      for (const run of batch) {
+        if (!seenRunIds.has(run.id)) {
+          seenRunIds.add(run.id)
+          remoteRuns.push(run)
+        }
+      }
+    }
+  }
+
+  if (!anyAutopilotOk) return { runs: local, source: 'local' }
+  return { runs: mergeWithLocal(remoteRuns), source: 'autopilot' }
 }
 
 const pendingCreates = new Map<string, Promise<string | null>>()

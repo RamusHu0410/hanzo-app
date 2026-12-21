@@ -10,6 +10,9 @@ type Part = {
   href?: string
   target?: string
   'data-slot'?: string
+  'data-backend'?: string
+  'data-reachable'?: string
+  'data-source'?: string
   'data-flow-node'?: string
   'data-model-id'?: string
   'aria-label'?: string
@@ -22,6 +25,9 @@ const draw = ({
   children,
   render,
   'data-slot': slot,
+  'data-backend': backend,
+  'data-reachable': reachable,
+  'data-source': source,
   'data-flow-node': nodeId,
   'data-model-id': modelId,
   'aria-label': label,
@@ -38,7 +44,17 @@ const draw = ({
   }
   return createElement(
     'div',
-    { 'data-slot': slot, 'data-flow-node': nodeId, 'data-model-id': modelId, 'aria-label': label, 'aria-expanded': expanded, onClick },
+    {
+      'data-slot': slot,
+      'data-backend': backend,
+      'data-reachable': reachable,
+      'data-source': source,
+      'data-flow-node': nodeId,
+      'data-model-id': modelId,
+      'aria-label': label,
+      'aria-expanded': expanded,
+      onClick,
+    },
     children,
   )
 }
@@ -78,7 +94,21 @@ vi.mock('@hanzo/ui', () => ({
     createElement('div', { 'data-value': value }, children),
   Textarea: ({ value, 'data-slot': slot }: { value?: string; 'data-slot'?: string }) =>
     createElement('textarea', { 'data-slot': slot, defaultValue: value }),
-  Switch: ({ checked }: { checked?: boolean }) => createElement('input', { type: 'checkbox', defaultChecked: checked }),
+  Switch: ({
+    checked,
+    'data-slot': slot,
+    onCheckedChange,
+  }: {
+    checked?: boolean
+    'data-slot'?: string
+    onCheckedChange?: (v: boolean) => void
+  }) =>
+    createElement('input', {
+      type: 'checkbox',
+      'data-slot': slot,
+      checked: Boolean(checked),
+      onChange: (e: { target: { checked: boolean } }) => onCheckedChange?.(e.target.checked),
+    }),
   Text: draw,
 }))
 vi.mock('@hanzo/ui/chat', () => ({
@@ -507,6 +537,150 @@ describe('FlowPane, FlowPlayground, FlowKnowledgePanel, FlowMcpDrawer, and flowN
     expect(detail?.querySelector('[data-slot="step-output-block"]')?.textContent).toContain('Hello back!')
     await act(async () => {
       pgRoot.unmount()
+    })
+  })
+
+  test('falls back to live Autopilot (/v1/auto) for status badge, /flow/scheduled automations+flows, and /flow/runs when /v1/flow/* returns 404', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    const calls: Array<{ method: string; path: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path })
+        if (path.startsWith('/v1/flow/') || path.startsWith('/v1/autopilot/')) {
+          return new Response('not found', { status: 404 })
+        }
+        if (method === 'GET' && path === '/v1/auto/automations') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'auto_live_1',
+                  name: 'Morning Revenue Pulse',
+                  schedule: { kind: 'daily', at: '07:30', tz: 'America/New_York' },
+                  enabled: true,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'GET' && path === '/v1/auto/flows') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'fl_live_2',
+                  displayName: 'CRM Nightly Sync',
+                  status: 'ENABLED',
+                  schedule: { type: 'CRON_EXPRESSION', cronExpression: '0 2 * * *', timezone: 'UTC' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'GET' && path === '/v1/auto/runs') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'run_cloud_ok',
+                  flowId: 'fl_live_2',
+                  status: 'SUCCEEDED',
+                  startTime: '2026-12-19T18:00:00Z',
+                  finishTime: '2026-12-19T18:00:05Z',
+                  summary: 'Synced 18 contacts',
+                },
+                {
+                  id: 'run_cloud_live',
+                  flowId: 'auto_live_1',
+                  status: 'RUNNING',
+                  startTime: '2026-12-19T19:00:00Z',
+                },
+                {
+                  id: 'run_cloud_err',
+                  flowId: 'fl_live_2',
+                  status: 'FAILED',
+                  startTime: '2026-12-19T17:00:00Z',
+                  summary: 'Rate limit exceeded',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'PATCH' && path === '/v1/auto/automations/auto_live_1') {
+          return new Response(JSON.stringify({ id: 'auto_live_1', enabled: false }), { status: 200 })
+        }
+        if (method === 'POST' && path === '/v1/auto/automations/auto_live_1/run') {
+          return new Response(
+            JSON.stringify({ run: { id: 'run_triggered_1', status: 'running', at: '2026-12-19T19:05:00Z' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    // 1) /flow/scheduled renders live Autopilot items, healthy status badge, and hides seeded mock
+    const schedHost = document.createElement('div')
+    document.body.appendChild(schedHost)
+    const schedRoot = createRoot(schedHost)
+    await act(async () => {
+      schedRoot.render(createElement(FlowPane, { path: '/flow/scheduled' }))
+      await new Promise((r) => setTimeout(r, 40))
+    })
+
+    const badge = schedHost.querySelector('[data-slot="flow-cloud-status"]')
+    expect(badge?.getAttribute('data-backend')).toBe('autopilot')
+    expect(badge?.getAttribute('data-reachable')).toBe('true')
+    expect(badge?.textContent).toContain('Autopilot')
+    expect(schedHost.textContent).not.toContain('Flow service status unknown')
+    expect(schedHost.textContent).toContain('Morning Revenue Pulse')
+    expect(schedHost.textContent).toContain('CRM Nightly Sync')
+    expect(schedHost.textContent).not.toContain('Scheduled Intelligence Brief')
+
+    // Toggle automation enabled -> PATCH /v1/auto/automations/auto_live_1
+    const toggle = schedHost.querySelector('[data-slot="scheduled-toggle-auto_live_1"]') as HTMLInputElement
+    expect(toggle).toBeTruthy()
+    await act(async () => {
+      toggle.click()
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/v1/auto/automations/auto_live_1')).toBe(true)
+
+    // Run now button -> POST /v1/auto/automations/auto_live_1/run
+    const runBtn = schedHost.querySelector('[data-slot="scheduled-run-auto_live_1"]') as HTMLButtonElement
+    expect(runBtn).toBeTruthy()
+    await act(async () => {
+      runBtn.click()
+      await new Promise((r) => setTimeout(r, 30))
+    })
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/auto/automations/auto_live_1/run')).toBe(true)
+    expect(schedHost.querySelector('[data-slot="scheduled-notice"]')?.textContent).toContain('Morning Revenue Pulse')
+    await act(async () => {
+      schedRoot.unmount()
+    })
+
+    // 2) /flow/runs renders live enriched cloud runs (succeeded, running, failed)
+    const runsHost = document.createElement('div')
+    document.body.appendChild(runsHost)
+    const runsRoot = createRoot(runsHost)
+    await act(async () => {
+      runsRoot.render(createElement(FlowPane, { path: '/flow/runs' }))
+      await new Promise((r) => setTimeout(r, 40))
+    })
+    expect(runsHost.textContent).not.toContain('No runs recorded yet')
+    expect(runsHost.querySelector('[data-slot="flow-run-run_cloud_ok"]')?.textContent).toContain('CRM Nightly Sync')
+    expect(runsHost.querySelector('[data-slot="flow-run-run_cloud_ok"]')?.textContent).toContain('succeeded')
+    expect(runsHost.querySelector('[data-slot="flow-run-run_cloud_live"]')?.textContent).toContain('Morning Revenue Pulse')
+    expect(runsHost.querySelector('[data-slot="flow-run-run_cloud_live"]')?.textContent).toContain('running')
+    expect(runsHost.querySelector('[data-slot="flow-run-run_cloud_err"]')?.textContent).toContain('failed')
+    await act(async () => {
+      runsRoot.unmount()
     })
   })
 })

@@ -7,13 +7,18 @@ import {
   createEmbeddings,
   executeFlow,
   extractQuerySlug,
+  getFlowCloudStatus,
   getKnowledgeGraph,
   importKnowledgeDocument,
   listKnowledgeFiles,
+  listScheduledItems,
   persistFlow,
   readLocalFlows,
   readPlaygroundSessions,
   syncLoadFlows,
+  syncLoadRuns,
+  toggleScheduledItem,
+  triggerScheduledItemRun,
   writePlaygroundSessions,
 } from './api'
 import { describeTemplateMeta, FLOW_TEMPLATE_CATEGORIES, FLOW_TEMPLATES, instantiateTemplate } from './templates'
@@ -932,5 +937,342 @@ describe('Flow execution, SSE streaming, live API Request tools, branching, and 
     expect(pokedexMeta.output).toBe('Chat reply')
     expect(pokedexMeta.connections).toContain('Hanzo Enso')
     expect(pokedexMeta.connections).toContain('HTTP API')
+  })
+})
+
+describe('Autopilot fallback (/v1/autopilot -> /v1/auto) when /v1/flow/* returns 404', () => {
+  test('getFlowCloudStatus falls back from /v1/flow/status 404 to /v1/autopilot/flows -> /v1/auto/flows and /home', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    const visited: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        visited.push(new URL(url).pathname)
+        if (url.endsWith('/v1/flow/status')) return new Response('not found', { status: 404 })
+        if (url.endsWith('/v1/autopilot/flows')) return new Response('not found', { status: 404 })
+        if (url.endsWith('/v1/auto/flows')) {
+          return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const statusViaFlows = await getFlowCloudStatus()
+    expect(statusViaFlows).toEqual({ reachable: true, backend: 'autopilot' })
+    expect(visited).toEqual(['/v1/flow/status', '/v1/autopilot/flows', '/v1/auto/flows'])
+
+    // Falls back further to /v1/autopilot/home -> /v1/auto/home when /flows is also 404.
+    visited.length = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        visited.push(new URL(url).pathname)
+        if (url.endsWith('/v1/auto/home')) {
+          return new Response(JSON.stringify({ ok: true, version: '2.4.0' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const statusViaHome = await getFlowCloudStatus()
+    expect(statusViaHome).toEqual({ reachable: true, backend: 'autopilot', version: '2.4.0' })
+    expect(visited).toEqual([
+      '/v1/flow/status',
+      '/v1/autopilot/flows',
+      '/v1/auto/flows',
+      '/v1/autopilot/home',
+      '/v1/auto/home',
+    ])
+  })
+
+  test('syncLoadFlows falls back to /v1/autopilot/flows -> /v1/auto/flows when /v1/flow/workflows returns 404', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    const visited: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        visited.push(new URL(url).pathname)
+        if (url.includes('/v1/flow/workflows')) return new Response('not found', { status: 404 })
+        if (url.endsWith('/v1/autopilot/flows')) return new Response('not found', { status: 404 })
+        if (url.endsWith('/v1/auto/flows')) {
+          return new Response(JSON.stringify({ data: [{ id: 'fl_1', displayName: 'Morning Digest', status: 'ENABLED' }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const res = await syncLoadFlows('acme')
+    expect(res.source).toBe('remote')
+    expect(visited).toEqual(['/v1/flow/workflows', '/v1/flows', '/v1/autopilot/flows', '/v1/auto/flows'])
+  })
+
+  test('getFlowCloudStatus recognizes native hanzo-flow-go payload and listScheduledItems reads native /v1/flows schedules', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = new URL(url).pathname
+        if (path === '/v1/flow/status') {
+          return new Response(JSON.stringify({ engine: 'hanzo-flow-go', schema: 'hanzo.flow/v1', durable: true, scheduler: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (path === '/v1/flows') {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'wf_1c70000733c05196eb5ec44db492de87',
+                  name: 'hanzo-antje-linkedin-f500-engagement',
+                  enabled: true,
+                  data: {
+                    schema: 'hanzo.flow/v1',
+                    variables: { schedule_cron: '30 9 * * 1-5', schedule_tz: 'America/Los_Angeles' },
+                    nodes: [{ id: 'trigger', type: 'trigger', data: { cron: '30 9 * * 1-5', timezone: 'America/Los_Angeles' } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const status = await getFlowCloudStatus()
+    expect(status).toEqual({ reachable: true, version: 'hanzo-flow-go', backend: 'flow' })
+
+    const sched = await listScheduledItems()
+    expect(sched.source).toBe('autopilot')
+    expect(sched.items).toHaveLength(1)
+    expect(sched.items[0]?.id).toBe('wf_1c70000733c05196eb5ec44db492de87')
+    expect(sched.items[0]?.cron).toBe('30 9 * * 1-5')
+    expect(sched.items[0]?.enabled).toBe(true)
+  })
+
+  test('listScheduledItems, toggleScheduledItem, and triggerScheduledItemRun load, toggle, and execute live Autopilot automations and enabled scheduled flows', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    const calls: Array<{ method: string; path: string; body?: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path, body: init?.body ? String(init.body) : undefined })
+        if (path.startsWith('/v1/autopilot/')) return new Response('not found', { status: 404 })
+        if (method === 'GET' && path === '/v1/auto/automations') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'auto_1',
+                  name: 'Executive KPI Digest',
+                  schedule: { kind: 'weekdays', at: '08:30', tz: 'America/Los_Angeles' },
+                  enabled: true,
+                },
+                {
+                  id: 'auto_manual',
+                  name: 'On-Demand Helper',
+                  schedule: { kind: 'manual' },
+                  enabled: true,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'GET' && path === '/v1/auto/flows') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'fl_live_1',
+                  displayName: 'Hourly Status Sync',
+                  status: 'ENABLED',
+                  schedule: { type: 'CRON_EXPRESSION', cronExpression: '0 * * * *', timezone: 'UTC' },
+                },
+                {
+                  id: 'fl_disabled_1',
+                  displayName: 'Disabled Draft Flow',
+                  status: 'DISABLED',
+                  schedule: { type: 'CRON_EXPRESSION', cronExpression: '0 9 * * *', timezone: 'UTC' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'PATCH' && path === '/v1/auto/automations/auto_1') {
+          return new Response(JSON.stringify({ id: 'auto_1', enabled: false }), { status: 200 })
+        }
+        if (method === 'POST' && path === '/v1/auto/automations/auto_1/run') {
+          return new Response(
+            JSON.stringify({ run: { id: 'arun_99', status: 'running', at: '2026-12-19T19:00:00Z' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'POST' && path === '/v1/auto/flows/fl_live_1/run') {
+          return new Response(
+            JSON.stringify({ id: 'frun_55', status: 'SUCCEEDED', startTime: '2026-12-19T19:01:00Z' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const loaded = await listScheduledItems()
+    expect(loaded.source).toBe('autopilot')
+    expect(loaded.items).toHaveLength(2)
+    expect(loaded.items[0]).toMatchObject({
+      id: 'auto_1',
+      source: 'automation',
+      name: 'Executive KPI Digest',
+      cron: '30 8 * * 1-5',
+      scheduleLabel: 'Weekdays at 08:30',
+      timezone: 'America/Los_Angeles',
+      enabled: true,
+    })
+    expect(loaded.items[1]).toMatchObject({
+      id: 'fl_live_1',
+      source: 'autopilot_flow',
+      name: 'Hourly Status Sync',
+      cron: '0 * * * *',
+      scheduleLabel: 'Every hour on the hour',
+      timezone: 'UTC',
+      enabled: true,
+    })
+
+    expect(await toggleScheduledItem(loaded.items[0]!, false)).toBe(true)
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/v1/auto/automations/auto_1' && c.body === '{"enabled":false}')).toBe(true)
+
+    const autoRun = await triggerScheduledItemRun(loaded.items[0]!)
+    expect(autoRun).toMatchObject({
+      id: 'arun_99',
+      flowId: 'auto_1',
+      flowName: 'Executive KPI Digest',
+      status: 'running',
+      remoteStatus: 'running',
+      source: 'autopilot',
+    })
+
+    const flowRun = await triggerScheduledItemRun(loaded.items[1]!)
+    expect(flowRun).toMatchObject({
+      id: 'frun_55',
+      flowId: 'fl_live_1',
+      flowName: 'Hourly Status Sync',
+      status: 'completed',
+      remoteStatus: 'succeeded',
+      source: 'autopilot',
+    })
+  })
+
+  test('syncLoadRuns falls back to /v1/auto/runs and /v1/auto/automations/{id}/runs enriched with real flow and automation names', async () => {
+    localStorage.setItem('hanzo_iam_access_token', 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = new URL(url).pathname
+        if (path === '/v1/flow/runs' || path.startsWith('/v1/autopilot/')) {
+          return new Response('not found', { status: 404 })
+        }
+        if (path === '/v1/auto/flows') {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 'fl_1', version: { displayName: 'Revenue Pipeline Sync' } }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (path === '/v1/auto/automations') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'auto_1',
+                  name: 'Daily Standup Bot',
+                  last: { id: 'arun_3', status: 'failed', at: '2026-12-19T18:00:00Z' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (path === '/v1/auto/runs') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'frun_1',
+                  flowId: 'fl_1',
+                  status: 'SUCCEEDED',
+                  startTime: '2026-12-19T18:30:00Z',
+                  finishTime: '2026-12-19T18:30:04Z',
+                  summary: 'Synced 42 deals',
+                },
+                {
+                  id: 'frun_2',
+                  flowId: 'fl_1',
+                  status: 'RUNNING',
+                  startTime: '2026-12-19T19:00:00Z',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (path === '/v1/auto/automations/auto_1/runs') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'arun_3',
+                  status: 'failed',
+                  at: '2026-12-19T18:00:00Z',
+                  finished: '2026-12-19T18:00:02Z',
+                  summary: 'Slack webhook timeout',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const res = await syncLoadRuns('acme')
+    expect(res.source).toBe('autopilot')
+    expect(res.runs).toHaveLength(3)
+    expect(res.runs[0]).toMatchObject({
+      id: 'frun_2',
+      flowName: 'Revenue Pipeline Sync',
+      status: 'running',
+      remoteStatus: 'running',
+    })
+    expect(res.runs[1]).toMatchObject({
+      id: 'frun_1',
+      flowName: 'Revenue Pipeline Sync',
+      status: 'completed',
+      remoteStatus: 'succeeded',
+      durationMs: 4000,
+      summary: 'Synced 42 deals',
+    })
+    expect(res.runs[2]).toMatchObject({
+      id: 'arun_3',
+      flowName: 'Daily Standup Bot',
+      status: 'failed',
+      remoteStatus: 'failed',
+      durationMs: 2000,
+      summary: 'Slack webhook timeout',
+    })
   })
 })

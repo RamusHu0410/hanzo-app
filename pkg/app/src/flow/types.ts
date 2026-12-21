@@ -281,6 +281,29 @@ export interface FlowStepResult {
   varEntry?: { key: string; value: string }
 }
 
+export type ScheduledItemSource = 'automation' | 'autopilot_flow' | 'local_flow'
+
+export interface ScheduledFlowItem {
+  id: string
+  /** Underlying source so toggle and Run now dispatch to the right API or local executor. */
+  source: ScheduledItemSource
+  name: string
+  description?: string
+  /** Raw 5-field cron expression when available, or schedule cadence token. */
+  cron: string
+  /** Human-readable schedule summary (e.g. "Daily at 09:00" or "Weekdays at 08:00"). */
+  scheduleLabel: string
+  timezone: string
+  enabled: boolean
+  /** Underlying flow status (e.g. 'paused') for local_flow entries. */
+  status?: FlowStatus
+  nextRunAt?: string | null
+  lastRunAt?: string | null
+  lastRunStatus?: string | null
+  /** Present when source === 'local_flow'. */
+  flow?: FlowDefinition
+}
+
 export interface FlowRunRecord {
   id: string
   flowId: string
@@ -297,6 +320,10 @@ export interface FlowRunRecord {
   pendingApprovalNodeId?: string
   /** Original run input preserved for retrying from a failed step or resuming approval. */
   inputSample?: string
+  /** Origin marker for live cloud runs loaded from Flow or Autopilot. */
+  source?: 'local' | 'flow' | 'autopilot'
+  /** Raw cloud status label (e.g. `succeeded`, `running`, `failed`) when loaded from a remote backend. */
+  remoteStatus?: string
 }
 
 export interface PlaygroundMessage {

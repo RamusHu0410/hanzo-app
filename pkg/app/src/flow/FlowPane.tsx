@@ -33,16 +33,22 @@ import {
 import type { Host } from '@hanzo/dev/builder'
 import { useHost } from '../host'
 import { go as navGo } from '../lib/host'
-import { org as currentOrg } from '../lib/session'
+import { bearer, org as currentOrg } from '../lib/session'
 import {
   executeFlow,
+  getFlowCloudStatus,
+  listScheduledItems,
   persistFlow,
   readLocalFlows,
   readLocalRuns,
   removeRemoteFlow,
   syncLoadFlows,
+  syncLoadRuns,
+  toggleScheduledItem,
+  triggerScheduledItemRun,
   writeLocalFlows,
   writeLocalRuns,
+  type FlowCloudStatus,
 } from './api'
 import { FlowCanvas } from './FlowCanvas'
 import { FlowInspector } from './FlowInspector'
@@ -77,6 +83,7 @@ import {
   type FlowRunRecord,
   type FlowStepResult,
   type FlowView,
+  type ScheduledFlowItem,
 } from './types'
 
 export function FlowPane({
@@ -129,6 +136,10 @@ export function FlowPane({
   const [expandedRunSteps, setExpandedRunSteps] = useState<Record<string, boolean>>({})
   const [templateQuery, setTemplateQuery] = useState('')
   const [templateCategory, setTemplateCategory] = useState<'All' | FlowTemplateCategory>('All')
+  const [cloudStatus, setCloudStatus] = useState<FlowCloudStatus | null>(null)
+  const [autopilotScheduled, setAutopilotScheduled] = useState<ScheduledFlowItem[] | null>(null)
+  const [triggeringScheduleId, setTriggeringScheduleId] = useState<string | null>(null)
+  const [scheduleNotice, setScheduleNotice] = useState<{ text: string; isError?: boolean } | null>(null)
   const runAbortRef = useRef<AbortController | null>(null)
 
   const attachRemoteId = useCallback((flowId: string, remoteId: string) => {
@@ -149,11 +160,22 @@ export function FlowPane({
     setActiveRunSummary(null)
     setExpandedRunId(null)
     setCopiedRunId(null)
+    setCloudStatus(null)
+    setAutopilotScheduled(null)
+    setScheduleNotice(null)
   }
 
-  // Merge remote /v1/flow/workflows definitions when authenticated via Hanzo IAM.
+  // Merge remote /v1/flow/workflows (or Autopilot fallback) and probe live Flow/Autopilot status when authenticated.
   useEffect(() => {
     const ctrl = new AbortController()
+    const authed = Boolean(bearer())
+    if (authed) {
+      void getFlowCloudStatus(ctrl.signal).then((st) => {
+        if (!ctrl.signal.aborted) setCloudStatus(st)
+      })
+    } else {
+      setCloudStatus(null)
+    }
     void syncLoadFlows(activeOrg, ctrl.signal).then((res) => {
       if (ctrl.signal.aborted) return
       setFlows(res.flows)
@@ -162,6 +184,31 @@ export function FlowPane({
     })
     return () => ctrl.abort()
   }, [activeOrg])
+
+  // Load live scheduled automations + enabled scheduled flows from Autopilot (`/v1/autopilot` -> `/v1/auto`).
+  useEffect(() => {
+    if (!bearer()) {
+      setAutopilotScheduled(null)
+      return
+    }
+    const ctrl = new AbortController()
+    void listScheduledItems(ctrl.signal).then((res) => {
+      if (ctrl.signal.aborted) return
+      if (res.source === 'autopilot') setAutopilotScheduled(res.items)
+    })
+    return () => ctrl.abort()
+  }, [activeOrg, route.view === 'scheduled'])
+
+  // Load live cloud runs from `/v1/flow/runs` with Autopilot (`/v1/autopilot/runs` -> `/v1/auto/runs`) fallback.
+  useEffect(() => {
+    if (!bearer()) return
+    const ctrl = new AbortController()
+    void syncLoadRuns(activeOrg, ctrl.signal).then((res) => {
+      if (ctrl.signal.aborted) return
+      if (res.source !== 'local') setRuns(res.runs)
+    })
+    return () => ctrl.abort()
+  }, [activeOrg, route.view === 'runs'])
 
   // Follow `/flow/<id>`, `/flow/new`, or sidebar view navigation (always dismiss drawers).
   useEffect(() => {
@@ -553,6 +600,103 @@ export function FlowPane({
     [flows],
   )
 
+  const scheduledItems = useMemo<ScheduledFlowItem[]>(() => {
+    const localItems: ScheduledFlowItem[] = scheduledFlows.map((item) => {
+      const cron =
+        item.schedule?.cron ??
+        item.nodes.find((n) => n.kind === 'schedule')?.config.cron ??
+        '0 8 * * 1-5'
+      const timezone = item.schedule?.timezone || 'UTC'
+      const info = describeCron(cron)
+      return {
+        id: item.id,
+        source: 'local_flow',
+        name: item.name,
+        description: item.description,
+        cron,
+        scheduleLabel: info.human,
+        timezone,
+        enabled: item.schedule?.enabled ?? false,
+        status: item.status,
+        nextRunAt: item.schedule?.nextRunAt ?? null,
+        lastRunAt: item.schedule?.lastRunAt ?? null,
+        flow: item,
+      }
+    })
+    if (autopilotScheduled === null) return localItems
+    const remoteIds = new Set(autopilotScheduled.map((item) => item.id))
+    // When live Autopilot data is connected, suppress the unedited seeded template mock.
+    const customLocal = localItems.filter(
+      (item) =>
+        !remoteIds.has(item.id) &&
+        !(item.flow?.templateId === 'scheduled-intelligence-brief' && !item.flow?.remoteId),
+    )
+    return [...autopilotScheduled, ...customLocal]
+  }, [scheduledFlows, autopilotScheduled])
+
+  const handleToggleScheduledItem = useCallback(
+    async (item: ScheduledFlowItem, enabled: boolean) => {
+      if (item.source === 'local_flow') {
+        toggleSchedule(item.id, enabled)
+        return
+      }
+      setScheduleNotice(null)
+      setAutopilotScheduled((prev) =>
+        prev ? prev.map((entry) => (entry.id === item.id ? { ...entry, enabled } : entry)) : prev,
+      )
+      try {
+        const ok = await toggleScheduledItem(item, enabled)
+        if (!ok) {
+          setAutopilotScheduled((prev) =>
+            prev ? prev.map((entry) => (entry.id === item.id ? { ...entry, enabled: !enabled } : entry)) : prev,
+          )
+          setScheduleNotice({ text: t('Could not update schedule state on Autopilot.'), isError: true })
+        }
+      } catch (err) {
+        setAutopilotScheduled((prev) =>
+          prev ? prev.map((entry) => (entry.id === item.id ? { ...entry, enabled: !enabled } : entry)) : prev,
+        )
+        setScheduleNotice({
+          text: err instanceof Error ? err.message : t('Could not update schedule state on Autopilot.'),
+          isError: true,
+        })
+      }
+    },
+    [toggleSchedule, t],
+  )
+
+  const handleRunScheduledItem = useCallback(
+    async (item: ScheduledFlowItem) => {
+      if (item.source === 'local_flow' && item.flow) {
+        setActiveFlowId(item.id)
+        navigate(flowPath(item.id))
+        await handleRunFlow(item.flow, 'schedule')
+        return
+      }
+      if (triggeringScheduleId) return
+      setTriggeringScheduleId(item.id)
+      setScheduleNotice(null)
+      try {
+        const triggered = await triggerScheduledItemRun(item)
+        recordRun(triggered)
+        setScheduleNotice({
+          text: `${t('Triggered run for')} ${item.name} (${triggered.remoteStatus ?? triggered.status})`,
+        })
+        void syncLoadRuns(activeOrg).then((res) => {
+          if (res.source !== 'local') setRuns(res.runs)
+        })
+      } catch (err) {
+        setScheduleNotice({
+          text: err instanceof Error ? err.message : t('Failed to trigger scheduled run.'),
+          isError: true,
+        })
+      } finally {
+        setTriggeringScheduleId(null)
+      }
+    },
+    [navigate, handleRunFlow, triggeringScheduleId, recordRun, activeOrg, t],
+  )
+
   const filteredTemplates = useMemo(() => {
     const q = templateQuery.trim().toLowerCase()
     return FLOW_TEMPLATES.filter((tpl) => {
@@ -633,7 +777,38 @@ export function FlowPane({
         </XStack>
 
         <XStack items="center" gap="$2" flexWrap="wrap">
-          <ServiceMark />
+          {(() => {
+            const statusHealthy = cloudStatus === null || cloudStatus.reachable
+            const statusLabel =
+              cloudStatus === null
+                ? t('Checking the Flow service…')
+                : cloudStatus.reachable && cloudStatus.backend === 'autopilot'
+                  ? t('Hanzo Autopilot (api.hanzo.ai/v1) · Connected via Hanzo IAM')
+                  : cloudStatus.reachable
+                    ? t('Hanzo Flow (api.hanzo.ai/v1) · Connected')
+                    : t('Hanzo Enso (api.hanzo.ai/v1) · Local mode')
+            return (
+              <XStack
+                data-slot="flow-cloud-status"
+                data-backend={cloudStatus?.backend ?? 'enso'}
+                data-reachable={statusHealthy ? 'true' : 'false'}
+                items="center"
+                gap="$1.5"
+                px="$2.5"
+                py="$1"
+                rounded="$10"
+                bg="var(--surface-card)"
+                borderWidth={1}
+                borderColor="$edge"
+                $max-lg={{ display: 'none' }}
+              >
+                <YStack width={7} height={7} rounded={999} bg={statusHealthy ? 'var(--state-online)' : '$quiet'} />
+                <Text fontSize="$1" color="$soft" fontFamily="$mono" numberOfLines={1}>
+                  {statusLabel}
+                </Text>
+              </XStack>
+            )
+          })()}
 
           {route.view === 'canvas' && activeFlow ? (
             <>
@@ -1006,28 +1181,53 @@ export function FlowPane({
             </Button>
           </XStack>
 
-          {scheduledFlows.length === 0 ? (
+          {scheduleNotice ? (
+            <XStack
+              data-slot="scheduled-notice"
+              px="$3"
+              py="$2"
+              rounded="$3"
+              borderWidth={1}
+              borderColor={scheduleNotice.isError ? 'var(--state-error)' : '$edge'}
+              bg="var(--card)"
+              items="center"
+              justify="space-between"
+              gap="$2"
+            >
+              <Text fontSize="$2" color={scheduleNotice.isError ? 'var(--state-error)' : '$ink'}>
+                {scheduleNotice.text}
+              </Text>
+              <XStack
+                render="button"
+                aria-label={t('Dismiss notice')}
+                onClick={() => setScheduleNotice(null)}
+                cursor="pointer"
+              >
+                <X size={13} aria-hidden />
+              </XStack>
+            </XStack>
+          ) : null}
+
+          {scheduledItems.length === 0 ? (
             <YStack p="$5" rounded="$4" borderWidth={1} borderColor="$edge" gap="$2" items="flex-start">
               <Text fontSize="$3" fontWeight="500" color="$ink">
                 {t('No scheduled flows yet')}
               </Text>
               <Text fontSize="$2" color="$quiet">
-                {t('Enable a schedule in the Flow inspector or start from the Scheduled Intelligence Brief template.')}
+                {t('Enable a schedule in the Flow inspector or start from a template.')}
               </Text>
             </YStack>
           ) : (
             <YStack gap="$2.5">
-              {scheduledFlows.map((item) => {
-                const cron =
-                  item.schedule?.cron ??
-                  item.nodes.find((n) => n.kind === 'schedule')?.config.cron ??
-                  '0 8 * * 1-5'
-                const enabled = item.schedule?.enabled ?? false
-                const info = describeCron(cron)
+              {scheduledItems.map((item) => {
+                const isTriggering = triggeringScheduleId === item.id
+                const canEdit = item.source === 'local_flow' || flows.some((f) => f.id === item.id)
+                const isPaused = item.source === 'local_flow' && item.status === 'paused'
                 return (
                   <XStack
-                    key={item.id}
+                    key={`${item.source}:${item.id}`}
                     data-slot={`scheduled-flow-${item.id}`}
+                    data-source={item.source}
                     p="$3.5"
                     rounded="$4"
                     borderWidth={1}
@@ -1044,48 +1244,56 @@ export function FlowPane({
                           {item.name}
                         </Text>
                         <Text fontSize="$1" color="$quiet" fontFamily="$mono" px="$2" py={2} rounded="$2" bg="$hover">
-                          {cron}
+                          {item.cron}
                         </Text>
-                        {item.status === 'paused' ? (
+                        {item.source === 'automation' ? (
+                          <Text fontSize="$1" color="$quiet" fontFamily="$mono" px="$2" py={2} rounded="$2" bg="$raised">
+                            {t('Automation')}
+                          </Text>
+                        ) : item.source === 'autopilot_flow' ? (
+                          <Text fontSize="$1" color="$quiet" fontFamily="$mono" px="$2" py={2} rounded="$2" bg="$raised">
+                            {t('Autopilot')}
+                          </Text>
+                        ) : null}
+                        {isPaused ? (
                           <Text fontSize="$1" color="$soft" px="$2" py={2} rounded="$2" bg="$raised">
                             {t('Flow paused')}
                           </Text>
                         ) : null}
                       </XStack>
                       <Text fontSize="$2" color="$soft">
-                        {info.human} · {item.schedule?.timezone || 'UTC'}
+                        {item.scheduleLabel} · {item.timezone}
                       </Text>
                     </YStack>
                     <XStack items="center" gap="$2.5">
                       <Switch
                         aria-label={`${t('Schedule')}: ${item.name}`}
-                        checked={enabled}
-                        onCheckedChange={(checked) => toggleSchedule(item.id, Boolean(checked))}
+                        data-slot={`scheduled-toggle-${item.id}`}
+                        checked={item.enabled}
+                        onCheckedChange={(checked) => void handleToggleScheduledItem(item, Boolean(checked))}
                       />
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onPress={() => {
-                          setActiveFlowId(item.id)
-                          navigate(flowPath(item.id))
-                        }}
-                      >
-                        {t('Edit')}
-                      </Button>
+                      {canEdit ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onPress={() => {
+                            setActiveFlowId(item.id)
+                            navigate(flowPath(item.id))
+                          }}
+                        >
+                          {t('Edit')}
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="outline"
                         borderColor="var(--border-strong)"
                         data-slot={`scheduled-run-${item.id}`}
-                        disabled={running || item.status === 'paused'}
-                        onPress={() => {
-                          setActiveFlowId(item.id)
-                          navigate(flowPath(item.id))
-                          void handleRunFlow(item, 'schedule')
-                        }}
+                        disabled={running || isTriggering || isPaused}
+                        onPress={() => void handleRunScheduledItem(item)}
                       >
-                        <Play size={13} aria-hidden />
-                        {item.status === 'paused' ? t('Paused') : t('Run now')}
+                        {isTriggering ? <Loader2 size={13} aria-hidden /> : <Play size={13} aria-hidden />}
+                        {isTriggering ? t('Running…') : isPaused ? t('Paused') : t('Run now')}
                       </Button>
                     </XStack>
                   </XStack>
@@ -1158,6 +1366,8 @@ export function FlowPane({
                         {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                         {allSkipped ? (
                           <Pause size={15} color="var(--muted-foreground)" aria-hidden />
+                        ) : run.status === 'running' ? (
+                          <Loader2 size={15} color="var(--state-online)" aria-hidden />
                         ) : run.status === 'completed' ? (
                           <CheckCircle2 size={15} color="var(--state-online)" aria-hidden />
                         ) : run.status === 'waiting_approval' ? (
@@ -1169,12 +1379,12 @@ export function FlowPane({
                           {run.flowName}
                         </Text>
                         <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-                          {run.trigger} · {allSkipped ? 'paused' : run.status}
+                          {run.trigger} · {allSkipped ? 'paused' : (run.remoteStatus ?? run.status)}
                         </Text>
                       </XStack>
                       <XStack items="center" gap="$2" flexWrap="wrap">
                         <Text fontSize="$1" color="$quiet" fontFamily="$mono">
-                          {run.durationMs ? `${run.durationMs}ms` : ''} · {new Date(run.startedAt).toLocaleString()}
+                          {run.durationMs ? `${run.durationMs}ms · ` : ''}{new Date(run.startedAt).toLocaleString()}
                         </Text>
                         {run.finalOutput && run.status !== 'rejected' ? (
                           <>
