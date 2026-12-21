@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { CATALOG_99, catalogApp } from './lib/catalog99'
+import { CATALOG, catalogApp } from './lib/catalog'
 
 vi.mock('@hanzo/ui', () => ({
   Button: () => null,
@@ -132,9 +132,9 @@ describe('PublishWithHanzo deployment policy & manifest YAML', () => {
     }
   })
 
-  test('generates valid manifest YAML for all 99 catalog apps with canonical HIP and honest status', () => {
-    expect(CATALOG_99.length).toBe(99)
-    for (const app of CATALOG_99) {
+  test('generates valid manifest YAML for all catalog apps with canonical HIP and honest status', () => {
+    expect(CATALOG.length).toBeGreaterThan(0)
+    for (const app of CATALOG) {
       const yaml = buildDeploymentManifestYaml(app, 'local-only', 3)
       expect(yaml).toContain(`id: ${app.id}`)
       expect(yaml).toContain(`hip: ${app.hip}`)

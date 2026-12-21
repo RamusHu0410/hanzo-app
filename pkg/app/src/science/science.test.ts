@@ -109,14 +109,15 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(parseScientistBy(JSON.stringify({ ...actor, schema: 'other' })).kind).toBe('plain')
   })
 
-  test('registers /science and all 7 sub-routes (including /science/evolution/:appId) cleanly across Web & Desktop', () => {
+  test('registers /science and all sub-routes (including /science/models, /zoo, /models, and /science/evolution/:appId) cleanly across Web & Desktop', () => {
     expect(SCIENCE).toBe('/science')
-    expect(SCIENCE_TABS).toEqual(['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'])
+    expect(SCIENCE_TABS).toEqual(['overview', 'studies', 'models', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'])
     expect(wordmark('research')).toBe('Science')
 
     expect(science()).toBe('/science')
     expect(science('overview')).toBe('/science')
     expect(science('studies')).toBe('/science/studies')
+    expect(science('models')).toBe('/science/models')
     expect(science('serving')).toBe('/science/serving')
     expect(science('autonomy')).toBe('/science/autonomy')
     expect(science('machines')).toBe('/science/machines')
@@ -126,6 +127,9 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
 
     expect(place('/science')).toEqual({ mode: 'research' })
     expect(place('/science/studies')).toEqual({ mode: 'research', tab: 'studies' })
+    expect(place('/science/models')).toEqual({ mode: 'research', tab: 'models' })
+    expect(place('/zoo')).toEqual({ mode: 'research', tab: 'models' })
+    expect(place('/models')).toEqual({ mode: 'research', tab: 'models' })
     expect(place('/science/experiments')).toEqual({ mode: 'research', tab: 'studies' })
     expect(place('/research/experiments')).toEqual({ mode: 'research', tab: 'studies' })
     expect(place('/science/serving')).toEqual({ mode: 'research', tab: 'serving' })
@@ -135,11 +139,18 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(place('/science/evolution')).toEqual({ mode: 'research', tab: 'evolution' })
     expect(place('/science/evolution/docs')).toEqual({ mode: 'research', tab: 'evolution' })
     expect(page('/science/studies')).toBe('/science/studies')
+    expect(page('/science/models')).toBe('/science/models')
+    expect(page('/zoo')).toBe('/science/models')
+    expect(page('/models')).toBe('/science/models')
     expect(page('/science/serving')).toBe('/science/serving')
     expect(page('/science/evolution/docs')).toBe('/science/evolution')
 
     expect(parseScienceTab('/science')).toBe('overview')
     expect(parseScienceTab('/science/studies')).toBe('studies')
+    expect(parseScienceTab('/science/models')).toBe('models')
+    expect(parseScienceTab('/zoo')).toBe('models')
+    expect(parseScienceTab('/models')).toBe('models')
+    expect(parseScienceTab('/science', '?tab=models')).toBe('models')
     expect(parseScienceTab('/science/experiments')).toBe('studies')
     expect(parseScienceTab('/science', '?tab=experiments')).toBe('studies')
     expect(parseScienceTab('/science/serving')).toBe('serving')
@@ -157,6 +168,7 @@ describe('Hanzo Science routes, epistemic rigor, and full transport', () => {
     expect(nav[0]?.links.slice(1).map((l) => l.label)).toEqual([
       'Overview',
       'Studies',
+      'Models',
       'Serving',
       'Autonomy',
       'Machines',

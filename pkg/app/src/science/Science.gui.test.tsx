@@ -50,7 +50,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     globalThis.fetch = originalFetch
   })
 
-  test('renders exact header, 7 tabs, strict proven vs promising vs refuted separation, run compare, SHA-256 verification, and Desktop hanzod reconnect recovery', async () => {
+  test('renders exact header, 8 tabs, strict proven vs promising vs refuted separation, run compare, SHA-256 verification, and Desktop hanzod reconnect recovery', async () => {
     const reportBytes = new TextEncoder().encode(JSON.stringify({ tok_s: 312.4, kernel: 'flash_decode_v3' }))
     const reportSha = await sha256HexBytes(reportBytes)
 
@@ -279,7 +279,7 @@ describe('Hanzo Science native @hanzo/gui experience', () => {
     const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) =>
       el.textContent?.replace(/[0-9]+$/, '').trim(),
     )
-    expect(tabLabels).toEqual(['Overview', 'Studies', 'Serving', 'Autonomy', 'Machines', 'Schedules', 'Evolution'])
+    expect(tabLabels).toEqual(['Overview', 'Studies', 'Models', 'Serving', 'Autonomy', 'Machines', 'Schedules', 'Evolution'])
 
     // Verify strict epistemic counts on Overview
     expect(document.querySelector('[data-slot="metric-qualified-wins"]')?.textContent).toContain('1')

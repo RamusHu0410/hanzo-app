@@ -1,14 +1,14 @@
 /**
- * Canonical 99-App Hanzo Catalog (HIP-1418, synced from hanzoai/hips/app-catalog.json).
+ * Canonical Hanzo App Catalog (HIP-1418, synced from hanzoai/hips/app-catalog.json).
  *
- * Every first-party Hanzo application #1..#99 carries its canonical slug,
+ * Every first-party Hanzo application carries its canonical slug,
  * suite, HIP identifier, upstream/source repositories, license, URLs
- * (hanzo.app/<id>, hanzo.ai/<id>, GitHub issue #589..#687), honest live/beta
+ * (hanzo.app/<id>, hanzo.ai/<id>, GitHub issue), honest live/beta
  * status, tier, and research & development objectives.
  *
  * Live apps open their real workspace directly (including canonical aliases
- * such as /bot -> /bots, /terminal -> /tabs, /research -> /science). Beta apps
- * open through the progressive unlock program at /beta or their hosted preview
+ * such as /bot -> /bots, /terminal -> /tabs, /research -> /science, /zoo -> /science/models).
+ * Beta apps open through the progressive unlock program at /beta or their hosted preview
  * once unlocked.
  */
 
@@ -105,13 +105,13 @@ export const SUITE_OBJECTIVES: Readonly<Record<CatalogSuite, readonly string[]>>
 }
 
 export interface CatalogApp {
-  /** 1..99 canonical catalog number (HIP-1418). */
+  /** Canonical catalog ordinal (HIP-1418). */
   number: number
   /** Canonical lowercase slug matching hanzoai/hips/app-catalog.json. */
   id: string
   /** Display name (untranslated brand name). */
   name: string
-  /** Product suite (11 suites of 9 apps each). */
+  /** Product suite. */
   suite: CatalogSuite
   /** Normative HIP specification identifier. */
   hip: string
@@ -279,7 +279,7 @@ const SEEDS: readonly CatalogSeed[] = [
   [99, 'maps', 'Hanzo Maps', 'Science & Engineering', 'HIP-1470', phrase('Vector cartography, geospatial layers, and offline-capable interactive mapping.'), 'beta', ['maplibre/maplibre-rs'], 'Apache-2.0'],
 ]
 
-export const CATALOG_99: readonly CatalogApp[] = SEEDS.map(
+export const CATALOG: readonly CatalogApp[] = SEEDS.map(
   ([number, id, name, suite, hip, summary, status, source, license, workspaceRoute]) => ({
     number,
     id,
@@ -301,13 +301,13 @@ export const CATALOG_99: readonly CatalogApp[] = SEEDS.map(
   }),
 )
 
-export const CATALOG_BY_ID: ReadonlyMap<string, CatalogApp> = new Map(CATALOG_99.map((a) => [a.id, a]))
+export const CATALOG_BY_ID: ReadonlyMap<string, CatalogApp> = new Map(CATALOG.map((a) => [a.id, a]))
 
-export const LIVE_APP_IDS: ReadonlySet<string> = new Set(CATALOG_99.filter((a) => a.status === 'live').map((a) => a.id))
+export const LIVE_APP_IDS: ReadonlySet<string> = new Set(CATALOG.filter((a) => a.status === 'live').map((a) => a.id))
 
-export const BETA_APP_IDS: ReadonlySet<string> = new Set(CATALOG_99.filter((a) => a.status === 'beta').map((a) => a.id))
+export const BETA_APP_IDS: ReadonlySet<string> = new Set(CATALOG.filter((a) => a.status === 'beta').map((a) => a.id))
 
-/** Look up any of the 99 canonical apps by lowercase id. */
+/** Look up any canonical catalog app by lowercase id. */
 export const catalogApp = (id: string): CatalogApp | undefined => CATALOG_BY_ID.get(id.trim().toLowerCase())
 
 /**
@@ -316,7 +316,7 @@ export const catalogApp = (id: string): CatalogApp | undefined => CATALOG_BY_ID.
  * External hosts (e.g. https://hanzo.team) are excluded from in-app pathname aliasing.
  */
 export const CATALOG_LIVE_ALIASES: Readonly<Record<string, string>> = Object.fromEntries(
-  CATALOG_99.filter(
+  CATALOG.filter(
     (a) =>
       a.status === 'live' &&
       a.workspaceRoute &&
@@ -326,17 +326,20 @@ export const CATALOG_LIVE_ALIASES: Readonly<Record<string, string>> = Object.fro
 )
 
 /**
- * If `pathname` is a canonical 99-app live alias (e.g. `/bot`, `/terminal`,
- * `/research`) that forwards to a distinct live workspace route, returns that
- * target route; otherwise `null`.
+ * If `pathname` is a canonical catalog live alias (e.g. `/bot`, `/terminal`,
+ * `/research`, `/zoo`, `/models`) that forwards to a distinct live workspace route,
+ * returns that target route; otherwise `null`.
  */
 export function catalogAlias(pathname: string): string | null {
-  const clean = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+  const clean = (pathname.split(/[?#]/)[0] || '').replace(/\/+$/, '').toLowerCase() || '/'
+  if (clean === '/zoo' || clean.startsWith('/zoo/') || clean === '/models' || clean.startsWith('/models/')) {
+    return '/science/models'
+  }
   return CATALOG_LIVE_ALIASES[clean] ?? null
 }
 
 /**
- * Resolve which of the 99 canonical apps corresponds to an in-app route,
+ * Resolve which canonical catalog app corresponds to an in-app route,
  * query (`?app=<id>`), or `/apps/<id>` hosted frame.
  */
 export function catalogAppForRoute(pathname: string, search = ''): CatalogApp | undefined {

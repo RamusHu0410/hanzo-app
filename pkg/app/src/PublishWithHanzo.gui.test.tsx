@@ -4,7 +4,7 @@
 import { createElement } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { mount, tap, type Mounted } from '../vitest.real'
-import { catalogApp } from './lib/catalog99'
+import { catalogApp } from './lib/catalog'
 import { PublishWithHanzoDialog } from './PublishWithHanzo'
 
 let at: Mounted | null = null

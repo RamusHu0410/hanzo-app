@@ -31,7 +31,7 @@ import { home, named, orgs, superAdmin } from './session'
 
 export {
   BETA_APP_IDS,
-  CATALOG_99,
+  CATALOG,
   CATALOG_BY_ID,
   CATALOG_LIVE_ALIASES,
   CATALOG_SUITE_HEADING,
@@ -46,7 +46,7 @@ export {
   type CatalogStatus,
   type CatalogSuite,
   type CatalogTier,
-} from './catalog99'
+} from './catalog'
 
 export const GROUPS = [
   'Intelligence',

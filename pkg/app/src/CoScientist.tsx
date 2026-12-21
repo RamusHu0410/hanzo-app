@@ -16,7 +16,7 @@ import { ArrowUpRight, Bot, Check, Copy, Cpu, FlaskConical, GitBranch, Lightbulb
 import { useI18n } from '@hanzo/i18n/react'
 import { Button, Dialog, DialogContent, DialogTitle, Input, Text, XStack, YStack } from '@hanzo/ui'
 import { CatalogAppIcon } from './CatalogAppIcon'
-import { CATALOG_SUITE_HEADING, type CatalogApp } from './lib/catalog99'
+import { CATALOG_SUITE_HEADING, type CatalogApp } from './lib/catalog'
 
 export const CONTRIBUTION_MODES = ['ideas', 'agents', 'compute'] as const
 export type ContributionMode = (typeof CONTRIBUTION_MODES)[number]

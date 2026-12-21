@@ -28,6 +28,7 @@ import {
   type MeasurePoint,
   type OpportunityAxis,
   type OpportunityItem,
+  type QualificationStatus,
   type ResearchSummaryData,
   type RunMetricHighlights,
   type RunRecord,
@@ -36,6 +37,8 @@ import {
   type ScienceProgramRecord,
   type ScienceProgramsState,
   type ScientistAttribution,
+  type ServedModelInventoryItem,
+  type ServingPoint,
   type StudyRecord,
   type VerdictClass,
   type VerifiedArtifactBlob,
@@ -411,6 +414,106 @@ export async function configureHanzodWorker(
   }
 }
 
+function parseQualificationStatus(raw: unknown): QualificationStatus | undefined {
+  const s = asStr(raw).trim().toLowerCase()
+  if (s === 'qualified_verified' || s === 'candidate_consistent' || s === 'unverified_exploratory') {
+    return s
+  }
+  return undefined
+}
+
+function parseDimensionScores(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, number> = {}
+  let count = 0
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim()
+    const num = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN
+    if (key && Number.isFinite(num)) {
+      out[key] = num
+      count++
+    }
+  }
+  return count > 0 ? out : undefined
+}
+
+function parseStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out = raw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+  return out.length > 0 ? out : undefined
+}
+
+function parseRunMetadata(r: Record<string, unknown>): Pick<
+  RunRecord,
+  | 'candidate'
+  | 'checkpoint_sha256'
+  | 'qualification_status'
+  | 'kind'
+  | 'domain'
+  | 'dimension'
+  | 'dimension_scores'
+  | 'protected_dimensions'
+  | 'rows'
+  | 'row_count'
+  | 'training_rows'
+  | 'total_samples'
+  | 'license_partition'
+  | 'decontam_proof_sha256'
+  | 'dataset_sha256'
+  | 'verified_checks'
+  | 'sealed'
+  | 'retracted'
+  | 'superseded'
+> {
+  const candidate = asStr(r.candidate) || undefined
+  const checkpoint_sha256 = asStr(r.checkpoint_sha256) || undefined
+  const antiForgery = Array.isArray(r.anti_forgery_reasons) && r.anti_forgery_reasons.length > 0
+  const uncheckedClaims = Array.isArray(r.unchecked_claims) && r.unchecked_claims.length > 0
+  const rawStatus = parseQualificationStatus(r.qualification_status)
+  const qualification_status: QualificationStatus | undefined = antiForgery
+    ? 'unverified_exploratory'
+    : rawStatus === 'qualified_verified' && uncheckedClaims
+      ? 'unverified_exploratory'
+      : rawStatus
+  const kind = asStr(r.kind) || undefined
+  const domain = asStr(r.domain) || undefined
+  const dimension = asStr(r.dimension) || undefined
+  const dimension_scores = parseDimensionScores(r.dimension_scores)
+  const protected_dimensions = parseStringList(r.protected_dimensions)
+  const rows = typeof r.rows === 'number' && Number.isFinite(r.rows) ? r.rows : undefined
+  const row_count = typeof r.row_count === 'number' && Number.isFinite(r.row_count) ? r.row_count : undefined
+  const training_rows = typeof r.training_rows === 'number' && Number.isFinite(r.training_rows) ? r.training_rows : undefined
+  const total_samples = typeof r.total_samples === 'number' && Number.isFinite(r.total_samples) ? r.total_samples : undefined
+  const license_partition = asStr(r.license_partition) || undefined
+  const decontam_proof_sha256 = asStr(r.decontam_proof_sha256) || undefined
+  const dataset_sha256 = asStr(r.dataset_sha256) || undefined
+  const verified_checks = parseStringList(r.verified_checks)
+  const sealed = r.sealed === true ? true : undefined
+  const retracted = r.retracted === true ? true : undefined
+  const superseded = r.superseded === true ? true : undefined
+  return {
+    ...(candidate ? { candidate } : {}),
+    ...(checkpoint_sha256 ? { checkpoint_sha256 } : {}),
+    ...(qualification_status ? { qualification_status } : {}),
+    ...(kind ? { kind } : {}),
+    ...(domain ? { domain } : {}),
+    ...(dimension ? { dimension } : {}),
+    ...(dimension_scores ? { dimension_scores } : {}),
+    ...(protected_dimensions ? { protected_dimensions } : {}),
+    ...(rows !== undefined ? { rows } : {}),
+    ...(row_count !== undefined ? { row_count } : {}),
+    ...(training_rows !== undefined ? { training_rows } : {}),
+    ...(total_samples !== undefined ? { total_samples } : {}),
+    ...(license_partition ? { license_partition } : {}),
+    ...(decontam_proof_sha256 ? { decontam_proof_sha256 } : {}),
+    ...(dataset_sha256 ? { dataset_sha256 } : {}),
+    ...(verified_checks ? { verified_checks } : {}),
+    ...(sealed ? { sealed } : {}),
+    ...(retracted ? { retracted } : {}),
+    ...(superseded ? { superseded } : {}),
+  }
+}
+
 export async function listLocalHanzodRuns(origin = resolveLocalHanzodOrigin()): Promise<RunRecord[]> {
   try {
     const cleanOrigin = origin.replace(/\/+$/, '')
@@ -427,6 +530,8 @@ export async function listLocalHanzodRuns(origin = resolveLocalHanzodOrigin()): 
         benchmark: asStr(r.benchmark),
         split: asStr(r.split, 'test'),
         system: asStr(r.system, 'hanzod-local'),
+        version: asStr(r.version),
+        dataset_digest: asStr(r.dataset_digest) || undefined,
         commit: asStr(r.commit_sha || r.commit),
         questions: typeof r.questions === 'number' ? r.questions : null,
         answered: typeof r.answered === 'number' ? r.answered : null,
@@ -441,9 +546,14 @@ export async function listLocalHanzodRuns(origin = resolveLocalHanzodOrigin()): 
             value: asNum(mo.value, 0),
             lo: typeof mo.lo === 'number' ? mo.lo : null,
             hi: typeof mo.hi === 'number' ? mo.hi : null,
+            n: typeof mo.n === 'number' ? mo.n : null,
+            of: typeof mo.of === 'number' ? mo.of : null,
           }
         }),
         notes: asStr(r.notes),
+        revision: asStr(r.revision, 'original'),
+        canonical: r.canonical !== false,
+        ...parseRunMetadata(r),
         source_plane: 'hanzod',
         sandbox: asStr(r.sandbox) || undefined,
         duration_ms: typeof r.duration_ms === 'number' ? r.duration_ms : undefined,
@@ -618,6 +728,7 @@ export async function listRuns(
       notes: asStr(r.notes),
       revision: asStr(r.revision, 'original'),
       canonical: r.canonical !== false,
+      ...parseRunMetadata(r),
       visibility: asStr(r.visibility, 'private'),
       trainable: Boolean(r.trainable),
       publishable: Boolean(r.publishable),
@@ -631,6 +742,92 @@ export async function listRuns(
   }
 
   return sortRunsNewestFirst([...byId.values()])
+}
+
+/**
+ * Live served model inventory across linked fleet devices (`GET /v1/devices?scope=team`)
+ * and nightly serving points (`ServingPoint`). Degrades cleanly to `[]` if `/v1/devices`
+ * is unavailable or the caller is signed out.
+ */
+export async function listServedFleetModels(options: {
+  serving?: readonly ServingPoint[]
+  signal?: AbortSignal
+} = {}): Promise<ServedModelInventoryItem[]> {
+  const dedup = new Map<string, ServedModelInventoryItem>()
+  const add = (item: ServedModelInventoryItem) => {
+    const model = item.model.trim()
+    const node = item.node.trim()
+    if (!model || !node) return
+    const key = `${node.toLowerCase()}::${model.toLowerCase()}::${(item.format || '').toLowerCase()}`
+    const prev = dedup.get(key)
+    if (!prev || (!prev.online && item.online) || (!prev.checkpointSha && item.checkpointSha)) {
+      dedup.set(key, { ...item, model, node })
+    }
+  }
+
+  for (const pt of options.serving ?? []) {
+    add({
+      model: pt.model,
+      node: pt.host,
+      provider: pt.backend || undefined,
+      format: pt.format || undefined,
+      online: true,
+      source: 'serving',
+    })
+  }
+
+  if (bearer()) {
+    try {
+      const resp = await requestScienceJson<unknown>('/v1/devices', {
+        query: { scope: 'team' },
+        signal: options.signal,
+      })
+      const obj = asObj(resp)
+      const devices = Array.isArray(resp) ? resp : asArr(obj.devices ?? obj.data)
+      for (const rawDev of devices) {
+        const dev = asObj(rawDev)
+        const node = asStr(dev.name || dev.hostname || dev.id).trim()
+        if (!node) continue
+        const state = asStr(dev.state || dev.status).toLowerCase()
+        const online = state === 'online' || state === 'active' || state === 'ready' || state === 'healthy'
+        for (const rawProv of asArr(dev.providers)) {
+          const prov = asObj(rawProv)
+          const provider = asStr(prov.provider || prov.instance).trim() || undefined
+          const provState = asStr(prov.state).toLowerCase()
+          const provOnline = online && (!provState || provState === 'online' || provState === 'ready' || provState === 'active')
+          for (const rawModel of asArr(prov.models)) {
+            if (typeof rawModel === 'string' && rawModel.trim()) {
+              add({
+                model: rawModel,
+                node,
+                provider,
+                online: provOnline,
+                source: 'device',
+              })
+            } else if (rawModel && typeof rawModel === 'object') {
+              const mo = asObj(rawModel)
+              const modelName = asStr(mo.id || mo.model || mo.name)
+              if (modelName) {
+                add({
+                  model: modelName,
+                  node,
+                  provider,
+                  format: asStr(mo.format || mo.quant || mo.quantization) || undefined,
+                  checkpointSha: asStr(mo.checkpoint_sha256 || mo.sha256 || mo.digest) || undefined,
+                  online: provOnline,
+                  source: 'device',
+                })
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      /* degrade cleanly if /v1/devices is unavailable */
+    }
+  }
+
+  return [...dedup.values()].sort((a, b) => a.node.localeCompare(b.node) || a.model.localeCompare(b.model))
 }
 
 export function sortRunsNewestFirst(runs: readonly RunRecord[]): RunRecord[] {

@@ -1,6 +1,6 @@
 'use client'
 
-// The apps in beta: which this reader may open, the 99-app canonical catalog
+// The apps in beta: which this reader may open, the canonical catalog
 // (HIP-1418), and the progressive unlock game (pick first 3 beta apps, then
 // unlock +1 per day under controlled cohort admission).
 //
@@ -35,7 +35,7 @@ import { CoScientistDialog } from './CoScientist'
 import { PublishWithHanzoDialog } from './PublishWithHanzo'
 import {
   BETAS,
-  CATALOG_99,
+  CATALOG,
   CATALOG_SUITE_HEADING,
   CATALOG_SUITES,
   GROUPS,
@@ -110,7 +110,7 @@ const NONE: Said = {
   availableSlots: 0,
   nextUnlockAt: null,
   queuePosition: null,
-  totalApps: CATALOG_99.length,
+  totalApps: CATALOG.length,
   founders: false,
 }
 
@@ -257,7 +257,7 @@ export function useBetas(): {
   nextUnlockAt: string | null
   /** Waitlist queue position when status === 'pending'. */
   queuePosition: number | null
-  /** Total apps in the catalog (99). */
+  /** Total apps in the catalog. */
   totalApps: number
   /** Whether the user holds Founders Edition. */
   founders: boolean
@@ -908,7 +908,7 @@ const CatalogCard = memo(function CatalogCard({
 })
 
 /**
- * The interactive `/beta` Progressive Unlock Game & 99-App Catalog rendered
+ * The interactive `/beta` Progressive Unlock Game & App Catalog rendered
  * inside the app's main pane under `/beta` (and `/<betaId>`).
  */
 export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => void; app?: string }) {
@@ -996,14 +996,14 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
     })
   }, [unlockedSet, pickLimit])
 
-  const liveCount = useMemo(() => CATALOG_99.filter((a) => a.status === 'live').length, [])
-  const betaCount = CATALOG_99.length - liveCount
+  const liveCount = useMemo(() => CATALOG.filter((a) => a.status === 'live').length, [])
+  const betaCount = CATALOG.length - liveCount
   const totalUnlockedCount = useMemo(
-    () => CATALOG_99.filter((a) => isAppUnlocked(a)).length,
+    () => CATALOG.filter((a) => isAppUnlocked(a)).length,
     [isAppUnlocked],
   )
   const suitesStarted = useMemo(
-    () => CATALOG_SUITES.filter((s) => CATALOG_99.some((a) => a.suite === s && isAppUnlocked(a))).length,
+    () => CATALOG_SUITES.filter((s) => CATALOG.some((a) => a.suite === s && isAppUnlocked(a))).length,
     [isAppUnlocked],
   )
   const masteryPct = Math.min(100, Math.round((totalUnlockedCount / Math.max(1, totalApps)) * 100))
@@ -1128,7 +1128,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
 
   const filteredApps = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return CATALOG_99.filter((entry) => {
+    return CATALOG.filter((entry) => {
       if (selectedSuite !== 'all' && entry.suite !== selectedSuite) return false
       if (statusFilter === 'live' && entry.status !== 'live') return false
       if (statusFilter === 'beta' && entry.status !== 'beta') return false
@@ -1148,7 +1148,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
   const suiteCounts = useMemo(() => {
     const map = new Map<CatalogSuite, number>()
     for (const s of CATALOG_SUITES) map.set(s, 0)
-    for (const entry of CATALOG_99) map.set(entry.suite, (map.get(entry.suite) ?? 0) + 1)
+    for (const entry of CATALOG) map.set(entry.suite, (map.get(entry.suite) ?? 0) + 1)
     return map
   }, [])
 
@@ -1208,7 +1208,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
               }}
               data-slot="beta-spotlight-close"
             >
-              {t('All 99 apps')}
+              {t('All {n} apps', { n: CATALOG.length })}
             </Button>
           </XStack>
           <Text fontSize="$3" color="$soft" lineHeight="$4" maxW={680}>
@@ -1339,7 +1339,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
         <XStack items="center" gap="$2" flexWrap="wrap" data-slot="beta-catalog-badges">
           <XStack px="$2.5" py="$0.5" rounded={999} bg="$raised" borderWidth={1} borderColor="$edge">
             <Text fontFamily="$mono" fontSize="$1" fontWeight="500" color="$ink">
-              {t('HIP-1418 · 99-App Catalog')}
+              {t('HIP-1418 · App Catalog ({n})', { n: CATALOG.length })}
             </Text>
           </XStack>
           <XStack px="$2.5" py="$0.5" rounded={999} bg="$raised" borderWidth={1} borderColor="$edge" items="center" gap="$1.5">
@@ -1357,7 +1357,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
         <XStack items="center" gap="$2.5">
           <FlaskConical size={20} color="var(--foreground)" aria-hidden />
           <Text render="h1" m={0} fontSize="$7" lineHeight="$8" fontWeight="600" letterSpacing={-0.42} color="$ink">
-            {t('Hanzo 99-App Beta')}
+            {t('Hanzo App Beta')}
           </Text>
         </XStack>
         <Text fontSize="$3" color="$soft" lineHeight="$4">
@@ -1450,7 +1450,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
                 ) : null}
               </XStack>
               <Text fontSize="$2" color="$soft" lineHeight="$3" maxW={640}>
-                {t('We admit new members in daily cohorts so every app stays fast. Browse all 99 apps below while you wait—live apps are open right now.')}
+                {t('We admit new members in daily cohorts so every app stays fast. Browse all {n} apps below while you wait—live apps are open right now.', { n: CATALOG.length })}
               </Text>
               <XStack items="center" gap="$3" flexWrap="wrap">
                 <Button
@@ -1643,15 +1643,15 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
               bg="transparent"
               value={query}
               onChangeText={setQuery}
-              placeholder={t('Search all 99 apps by name, suite, or HIP…')}
-              aria-label={t('Search all 99 apps')}
+              placeholder={t('Search all {n} apps by name, suite, or HIP…', { n: CATALOG.length })}
+              aria-label={t('Search all apps')}
               data-slot="beta-search"
             />
           </XStack>
           <XStack items="center" gap="$1.5" flexWrap="wrap" data-slot="beta-status-filters">
             {(
               [
-                ['all', t('All ({n})', { n: CATALOG_99.length })],
+                ['all', t('All ({n})', { n: CATALOG.length })],
                 ['live', t('Live ({n})', { n: liveCount })],
                 ['beta', t('Beta ({n})', { n: betaCount })],
                 ...(status === 'admitted' ? ([['unlocked', t('Unlocked ({n})', { n: totalUnlockedCount })]] as const) : []),
@@ -1682,7 +1682,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
             onPress={() => setSelectedSuite('all')}
             data-slot="beta-suite-all"
           >
-            {t('All ({n})', { n: CATALOG_99.length })}
+            {t('All ({n})', { n: CATALOG.length })}
           </Button>
           {CATALOG_SUITES.map((suite) => (
             <Button
@@ -1700,7 +1700,7 @@ export function BetasPane({ go, app: focusedProp }: { go?: (href: string) => voi
         </XStack>
       </YStack>
 
-      {/* 99-App Catalog Grid */}
+      {/* App Catalog Grid */}
       {filteredApps.length === 0 ? (
         <YStack p="$6" rounded="$5" bg="$panel" borderWidth={1} borderColor="$edge" items="center" gap="$2" data-slot="beta-empty">
           <Text fontSize="$3" fontWeight="500" color="$ink">

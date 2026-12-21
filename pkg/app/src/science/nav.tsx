@@ -5,6 +5,7 @@ import {
   FlaskConical,
   Gauge,
   GitBranch,
+  Layers,
   LayoutDashboard,
   Server,
   Sparkles,
@@ -43,6 +44,13 @@ export function scienceNav(
           active: activeTab === 'studies',
           icon: <BookOpen size={16} aria-hidden />,
           onPress: () => move(sciencePath('studies')),
+        },
+        {
+          id: 'models',
+          label: t('Models'),
+          active: activeTab === 'models',
+          icon: <Layers size={16} aria-hidden />,
+          onPress: () => move(sciencePath('models')),
         },
         {
           id: 'serving',

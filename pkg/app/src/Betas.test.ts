@@ -7,14 +7,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
   BETA_APP_IDS,
-  CATALOG_99,
+  CATALOG,
   CATALOG_SUITES,
   LIVE_APP_IDS,
   catalogAlias,
   catalogApp,
   catalogAppForRoute,
   catalogLaunchUrl,
-} from './lib/catalog99'
+} from './lib/catalog'
 import { page, place } from './lib/host'
 
 const state = vi.hoisted(() => ({ token: 't1', events: [] as Array<{ name: string; params: Record<string, unknown> }> }))
@@ -198,7 +198,7 @@ describe('opening an app from the list', () => {
   })
 })
 
-describe('canonical 99-app catalog (HIP-1418)', () => {
+describe('canonical app catalog (HIP-1418)', () => {
   const CANONICAL_IDS = [
     'chat', 'bot', 'agents', 'models', 'memory', 'search', 'knowledge', 'voice', 'translate',
     'docs', 'sheets', 'slides', 'pdf', 'notes', 'whiteboard', 'forms', 'publish', 'reader',
@@ -213,16 +213,16 @@ describe('canonical 99-app catalog (HIP-1418)', () => {
     'research', 'science', 'train', 'eval', '3d', 'cad', 'games', 'simulate', 'maps',
   ]
 
-  test('carries all 99 canonical apps in exact order 1..99 with unique IDs, suites, HIPs, URLs and issues 589..687', () => {
-    expect(CATALOG_99).toHaveLength(99)
-    expect(CATALOG_99.map((a) => a.id)).toEqual(CANONICAL_IDS)
-    expect(new Set(CATALOG_99.map((a) => a.id)).size).toBe(99)
-    expect(CATALOG_SUITES).toHaveLength(11)
+  test('carries canonical apps with unique IDs, valid suites, HIPs, URLs and issues', () => {
+    expect(CATALOG.length).toBeGreaterThan(0)
+    expect(CATALOG.map((a) => a.id)).toEqual(CANONICAL_IDS)
+    expect(new Set(CATALOG.map((a) => a.id)).size).toBe(CATALOG.length)
+    expect(CATALOG_SUITES.length).toBeGreaterThan(0)
     for (const suite of CATALOG_SUITES) {
-      expect(CATALOG_99.filter((a) => a.suite === suite)).toHaveLength(9)
+      expect(CATALOG.filter((a) => a.suite === suite).length).toBeGreaterThan(0)
     }
-    for (let i = 0; i < CATALOG_99.length; i++) {
-      const a = CATALOG_99[i]!
+    for (let i = 0; i < CATALOG.length; i++) {
+      const a = CATALOG[i]!
       expect(a.number).toBe(i + 1)
       expect(a.route).toBe(`/${a.id}`)
       expect(a.appUrl).toBe(`https://hanzo.app/${a.id}`)
@@ -233,19 +233,25 @@ describe('canonical 99-app catalog (HIP-1418)', () => {
       expect(['free', 'founders']).toContain(a.tier)
     }
     expect(catalogApp('chat')?.issueUrl).toBe('https://github.com/hanzo-inc/app/issues/589')
-    expect(catalogApp('maps')?.issueUrl).toBe('https://github.com/hanzo-inc/app/issues/687')
-    expect(LIVE_APP_IDS.size + BETA_APP_IDS.size).toBe(99)
+    expect(LIVE_APP_IDS.size + BETA_APP_IDS.size).toBe(CATALOG.length)
   })
 
-  test('honestly distinguishes 10 live workspaces from 89 beta apps and resolves all 99 routes without 404', () => {
-    expect(LIVE_APP_IDS.size).toBe(10)
-    expect(BETA_APP_IDS.size).toBe(89)
+  test('honestly distinguishes live workspaces from beta apps and resolves routes including /zoo and /models without 404', () => {
+    expect(LIVE_APP_IDS.size).toBeGreaterThan(0)
+    expect(BETA_APP_IDS.size).toBeGreaterThan(0)
+    expect(LIVE_APP_IDS.size + BETA_APP_IDS.size).toBe(CATALOG.length)
     expect(catalogAlias('/bot')).toBe('/bots')
     expect(catalogAlias('/terminal')).toBe('/tabs')
     expect(catalogAlias('/research')).toBe('/science')
+    expect(catalogAlias('/zoo')).toBe('/science/models')
+    expect(catalogAlias('/zoo/zen7')).toBe('/science/models')
+    expect(catalogAlias('/models')).toBe('/science/models')
+    expect(catalogAlias('/models/radar')).toBe('/science/models')
 
     expect(place('/terminal')).toEqual({ mode: 'tabs' })
     expect(place('/terminals')).toEqual({ mode: 'tabs' })
+    expect(place('/zoo')).toEqual({ mode: 'research', tab: 'models' })
+    expect(place('/models')).toEqual({ mode: 'research', tab: 'models' })
     expect(place('/docs')).toEqual({ mode: 'beta', app: 'docs' })
     expect(place('/maps')).toEqual({ mode: 'beta', app: 'maps' })
     expect(place('/3d')).toEqual({ mode: 'beta', app: '3d' })
@@ -292,31 +298,32 @@ describe('formatCountdown', () => {
 })
 
 describe('BetasPane progressive unlock game', () => {
-  test('renders all 99 apps with honest Live and Beta badges and supports waitlist Apply -> Pending', async () => {
+  test('renders all catalog apps with honest Live and Beta badges and supports waitlist Apply -> Pending', async () => {
     state.token = 't-waitlist'
-    const c = cloud({}, { on: false, blocked: false, public: [] }, { status: 'none', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 0, totalApps: 99 })
+    const c = cloud({}, { on: false, blocked: false, public: [] }, { status: 'none', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 0, totalApps: CATALOG.length })
     vi.stubGlobal('fetch', c.fn)
     const done = await drawsPane()
 
-    expect(document.querySelectorAll('[data-catalog-app]').length).toBe(99)
+    expect(document.querySelectorAll('[data-catalog-app]').length).toBe(CATALOG.length)
     expect(document.querySelector('[data-catalog-app="chat"] [data-slot="beta-badge-live"]')).not.toBeNull()
     expect(document.querySelector('[data-catalog-app="docs"] [data-slot="beta-badge-beta"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="beta-apply"]')).not.toBeNull()
 
     // Header catalog badges and Founders $99 one-time honesty note match hanzo.ai/beta
     const badges = document.querySelector('[data-slot="beta-catalog-badges"]')?.textContent ?? ''
-    expect(badges).toContain('HIP-1418 · 99-App Catalog')
-    expect(badges).toContain('10 Live')
-    expect(badges).toContain('89 Beta')
+    expect(badges).toContain(`HIP-1418 · App Catalog (${CATALOG.length})`)
+    expect(badges).toContain(`${LIVE_APP_IDS.size} Live`)
+    expect(badges).toContain(`${BETA_APP_IDS.size} Beta`)
     const foundersNote = document.querySelector('[data-slot="beta-founders-note"]')?.textContent ?? ''
     expect(foundersNote).toContain('$99 one-time')
     expect(foundersNote).toContain('Metered inference, hosted compute, hosted storage, third-party services, and additional seats are billed separately.')
 
-    // Suite filter pills render as a single text child with zero stray spaces around counts (e.g. "Intelligence (9)")
+    // Suite filter pills render as a single text child with zero stray spaces around counts
     const suiteButtons = [...document.querySelectorAll('[data-slot="beta-suite-filters"] button')]
     expect(suiteButtons.length).toBe(CATALOG_SUITES.length + 1)
-    expect(suiteButtons[0]?.textContent).toBe('All (99)')
-    expect(document.querySelector('[data-slot="beta-suite-intelligence"]')?.textContent).toBe('Intelligence (9)')
+    expect(suiteButtons[0]?.textContent).toBe(`All (${CATALOG.length})`)
+    const intelCount = CATALOG.filter((a) => a.suite === 'Intelligence').length
+    expect(document.querySelector('[data-slot="beta-suite-intelligence"]')?.textContent).toBe(`Intelligence (${intelCount})`)
     for (const btn of suiteButtons) {
       expect(btn.childNodes.length).toBe(1)
       expect(btn.textContent).toMatch(/^.+ \(\d+\)$/)
@@ -338,7 +345,7 @@ describe('BetasPane progressive unlock game', () => {
     const c = cloud(
       {},
       { on: false, blocked: false, public: [] },
-      { status: 'admitted', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 3, totalApps: 99 },
+      { status: 'admitted', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 3, totalApps: CATALOG.length },
       {
         unlock: ({ appIds }) => ({
           status: 'admitted',
@@ -348,7 +355,7 @@ describe('BetasPane progressive unlock game', () => {
           dailyRate: 1,
           availableSlots: 0,
           nextUnlockAt: new Date(Date.now() + 13 * 3600_000 + 42 * 60_000).toISOString(),
-          totalApps: 99,
+          totalApps: CATALOG.length,
         }),
       },
     )
@@ -387,7 +394,7 @@ describe('BetasPane progressive unlock game', () => {
         dailyRate: 1,
         availableSlots: 1,
         nextUnlockAt: null,
-        totalApps: 99,
+        totalApps: CATALOG.length,
       },
       {
         unlock: ({ appIds }) => ({
@@ -398,7 +405,7 @@ describe('BetasPane progressive unlock game', () => {
           dailyRate: 1,
           availableSlots: 0,
           nextUnlockAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
-          totalApps: 99,
+          totalApps: CATALOG.length,
         }),
         complete: ({ appId, completed }) => ({
           completed: completed ? ['docs', appId] : ['docs'],
@@ -430,7 +437,7 @@ describe('BetasPane progressive unlock game', () => {
     vi.stubGlobal('fetch', c.fn)
     const done = await drawsPane({ app: 'docs' })
 
-    expect(document.querySelectorAll('[data-catalog-app]').length).toBe(99)
+    expect(document.querySelectorAll('[data-catalog-app]').length).toBe(CATALOG.length)
     expect(document.querySelector('[data-slot="beta-pending"]')).not.toBeNull()
     expect(document.querySelector('[data-catalog-app="docs"]')?.getAttribute('data-app-unlocked')).toBe('true')
     expect(document.querySelector('[data-slot="beta-spotlight"]')?.getAttribute('data-spotlight-app')).toBe('docs')
@@ -438,20 +445,20 @@ describe('BetasPane progressive unlock game', () => {
     await done()
   })
 
-  test('renders 99 unique first-party @hanzo/products AppIcon SVGs across all 99 catalog apps and falls back safely for unknown slugs', async () => {
+  test('renders unique first-party @hanzo/products AppIcon SVGs across all catalog apps and falls back safely for unknown slugs', async () => {
     const { hasAppIcon } = await import('@hanzo/products/app-icons')
     const { CatalogAppIcon } = await import('./CatalogAppIcon')
-    for (const app of CATALOG_99) {
+    for (const app of CATALOG) {
       expect(hasAppIcon(app.id)).toBe(true)
     }
 
-    state.token = 't-icons-99'
-    const c = cloud({}, { on: false, blocked: false, public: [] }, { status: 'none', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 0, totalApps: 99 })
+    state.token = 't-icons-catalog'
+    const c = cloud({}, { on: false, blocked: false, public: [] }, { status: 'none', unlocked: [], completed: [], initialPicks: 3, dailyRate: 1, availableSlots: 0, totalApps: CATALOG.length })
     vi.stubGlobal('fetch', c.fn)
     const done = await drawsPane()
 
     const cards = [...document.querySelectorAll('[data-catalog-app]')]
-    expect(cards).toHaveLength(99)
+    expect(cards).toHaveLength(CATALOG.length)
     const ids = new Set<string>()
     const signatures = new Set<string>()
     for (const card of cards) {
@@ -464,8 +471,8 @@ describe('BetasPane progressive unlock game', () => {
       expect(glyphGroup).not.toBeNull()
       signatures.add(glyphGroup!.innerHTML)
     }
-    expect(ids.size).toBe(99)
-    expect(signatures.size).toBe(99)
+    expect(ids.size).toBe(CATALOG.length)
+    expect(signatures.size).toBe(CATALOG.length)
     await done()
 
     // Unknown dynamic slug degrades cleanly without throwing

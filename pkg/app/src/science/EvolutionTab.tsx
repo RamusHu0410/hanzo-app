@@ -4,7 +4,7 @@
  * `/science/evolution` & `/science/evolution/:appId` Lineage View (app#689).
  *
  * View inside the existing Hanzo Science app (never a 100th app).
- * Lists all 99 catalog-backed applications from HIP-1418 (`catalog99.ts`),
+ * Lists all catalog-backed applications from HIP-1418 (`catalog.ts`),
  * binds each row to real `/v1/research/*` records when present, displays
  * honest `null / unverified` empty states with zero fabricated metrics, and
  * provides strictly opt-in (default OFF) local/node contribution policy
@@ -30,14 +30,14 @@ import { CoScientistDialog } from '../CoScientist'
 import { PublishWithHanzoDialog } from '../PublishWithHanzo'
 import {
   BETA_APP_IDS,
-  CATALOG_99,
+  CATALOG,
   CATALOG_SUITE_HEADING,
   CATALOG_SUITES,
   LIVE_APP_IDS,
   catalogApp,
   type CatalogApp,
   type CatalogSuite,
-} from '../lib/catalog99'
+} from '../lib/catalog'
 import {
   classifyVerdict,
   sciencePath,
@@ -256,7 +256,7 @@ export function EvolutionTab({
 
   const evidenceByApp = useMemo(() => {
     const map = new Map<string, AppEvolutionEvidence>()
-    for (const app of CATALOG_99) {
+    for (const app of CATALOG) {
       map.set(app.id, matchAppEvidence(app, experiments, runs, studies))
     }
     return map
@@ -273,7 +273,7 @@ export function EvolutionTab({
 
   const filteredApps = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return CATALOG_99.filter((app) => {
+    return CATALOG.filter((app) => {
       if (suiteFilter !== 'all' && app.suite !== suiteFilter) return false
       if (statusFilter !== 'all' && app.status !== statusFilter) return false
       if (!needle) return true
@@ -312,7 +312,7 @@ export function EvolutionTab({
               <XStack items="center" gap="$1">
                 <ArrowLeft size={13} aria-hidden />
                 <Text fontSize="$2" color="$soft">
-                  {t('All 99 apps')}
+                  {t('All {n} apps', { n: CATALOG.length })}
                 </Text>
               </XStack>
             </Button>
@@ -543,17 +543,17 @@ export function EvolutionTab({
             <XStack items="center" gap="$2">
               <GitBranch size={17} aria-hidden />
               <Text fontSize="$4" fontWeight="600" color="$ink" data-slot="evolution-heading">
-                {t('99-App Evolution Lineage')}
+                {t('App Evolution Lineage')}
               </Text>
             </XStack>
             <Text fontSize="$2" color="$soft">
-              {t('Catalog-backed provenance across all 99 Hanzo apps (HIP-1418). Displays live /v1/research/* evidence and honest unverified states.')}
+              {t('Catalog-backed provenance across all {n} Hanzo apps (HIP-1418). Displays live /v1/research/* evidence and honest unverified states.', { n: CATALOG.length })}
             </Text>
           </YStack>
           <XStack items="center" gap="$2" flexWrap="wrap">
             <XStack px="$2.5" py="$1" rounded={999} bg="$raised" borderWidth={1} borderColor="$edge">
               <Text fontFamily="$mono" fontSize="$1" color="$ink">
-                {CATALOG_99.length} apps · {LIVE_APP_IDS.size} live · {BETA_APP_IDS.size} beta
+                {CATALOG.length} apps · {LIVE_APP_IDS.size} live · {BETA_APP_IDS.size} beta
               </Text>
             </XStack>
             <XStack px="$2.5" py="$1" rounded={999} bg="$panel" borderWidth={1} borderColor="$edge">
@@ -730,7 +730,7 @@ export function EvolutionTab({
                   data-slot={`evolution-status-${st}`}
                 >
                   {st === 'all'
-                    ? t('All ({n})', { n: CATALOG_99.length })
+                    ? t('All ({n})', { n: CATALOG.length })
                     : st === 'live'
                       ? t('Live ({n})', { n: LIVE_APP_IDS.size })
                       : t('Beta ({n})', { n: BETA_APP_IDS.size })}

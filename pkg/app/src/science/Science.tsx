@@ -16,7 +16,7 @@ export { scienceNav } from './nav'
 import { CatalogAppIcon } from '../CatalogAppIcon'
 import { CoScientistDialog } from '../CoScientist'
 import { PublishWithHanzoDialog } from '../PublishWithHanzo'
-import { catalogApp } from '../lib/catalog99'
+import { catalogApp } from '../lib/catalog'
 import { useHost } from '../host'
 import { go } from '../lib/host'
 import { bearer, org as currentOrg } from '../lib/session'
@@ -38,6 +38,7 @@ import {
   listRuns,
   listSchedules,
   listSciencePrograms,
+  listServedFleetModels,
   listStudies,
   listWorkflowActivities,
   describeWorkflowActivity,
@@ -48,6 +49,8 @@ import {
 import { AutonomyTab } from './AutonomyTab'
 import { EvolutionTab } from './EvolutionTab'
 import { MachinesTab } from './MachinesTab'
+import { ModelsTab } from './ModelsTab'
+import { buildModelZoo } from './modelZoo'
 import { BenchmarkPanel } from './BenchmarkPanel'
 import { HypothesisBoard } from './HypothesisBoard'
 import { LatestRuns } from './LatestRuns'
@@ -82,6 +85,7 @@ import {
   type ScheduleRecord,
   type ScienceProgramsState,
   type ScienceTab,
+  type ServedModelInventoryItem,
   type StudyRecord,
   type WorkflowActivity,
 } from './types'
@@ -93,6 +97,7 @@ type ScienceRead =
 const COMPLETE_READS: Record<ScienceTab, readonly ScienceRead[]> = {
   overview: ['Studies', 'Benchmarks', 'Experiments', 'Runs'],
   studies: [],
+  models: ['Runs'],
   serving: ['Experiments'],
   autonomy: ['Experiments', 'Activity', 'Machines', 'Opportunities'],
   machines: ['Activity', 'Leases', 'Machines'],
@@ -210,9 +215,14 @@ export function Science({
   const [hypotheses, setHypotheses] = useState<HypothesisRecord[]>([])
   const [claims, setClaims] = useState<ClaimRecord[]>([])
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
+  const [servedModels, setServedModels] = useState<ServedModelInventoryItem[]>([])
   const artifactsOf = useMemo(() => artifactsByRun(artifacts), [artifacts])
   const [summary, setSummary] = useState<ResearchSummaryData>(EMPTY_SUMMARY)
   const serving = useMemo(() => servingPoints(experiments), [experiments])
+  const modelZooCount = useMemo(
+    () => buildModelZoo(runs, servedModels, { truthFilter: 'all' }).allEvaluatedEntries.length,
+    [runs, servedModels],
+  )
 
   // Cross-tab handoffs (Overview -> Studies Evidence Drawer, Overview -> Autonomy Composer)
   const [inspectExp, setInspectExp] = useState<ExperimentRecord | null>(null)
@@ -336,7 +346,7 @@ export function Science({
         if (activeRefresh.current !== ctl) return
         setExpectedRuns((previous) => expectedSummary ?? { ...previous, unavailable: true })
         setSciencePrograms(programsState)
-        const [runRows, machineRows] = await Promise.all([
+        const [runRows, machineRows, servedRows] = await Promise.all([
           load('Runs', listRuns({
             includeLocalHanzod: Boolean(localWorker),
             requireCloud: !isDesktop,
@@ -349,6 +359,10 @@ export function Science({
             leases: leaseRows,
             signal: ctl.signal,
           })),
+          listServedFleetModels({
+            serving: servingPoints(expRows),
+            signal: ctl.signal,
+          }).catch(() => [] as ServedModelInventoryItem[]),
         ])
 
         if (activeRefresh.current !== ctl) return
@@ -384,6 +398,7 @@ export function Science({
         setClaims(claimRows)
         setArtifacts(artifactRows)
         setMachines(machineRows)
+        setServedModels(servedRows)
         setOpportunities(opRows)
         setSummary(summaryData)
       } catch {
@@ -518,6 +533,8 @@ export function Science({
         return undefined
       case 'studies':
         return experiments.length || studies.length || undefined
+      case 'models':
+        return modelZooCount || undefined
       case 'serving':
         return serving.length || undefined
       case 'autonomy':
@@ -847,6 +864,19 @@ export function Science({
           }}
           initialSelectedExperiment={inspectExp}
           onClearInitialExperiment={() => setInspectExp(null)}
+        />
+      ) : null}
+
+      {!initialLoading && activeTab === 'models' ? (
+        <ModelsTab
+          runs={runs}
+          servedModels={servedModels}
+          machines={machines}
+          loading={initialLoading}
+          refreshing={refreshing}
+          error={error || failedReads.includes('Runs')}
+          onRefresh={() => void refreshAll()}
+          onActivityDispatched={upsertActivity}
         />
       ) : null}
 

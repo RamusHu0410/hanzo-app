@@ -3,12 +3,13 @@
  * canonical JSON helpers for Hanzo Science (`/science`).
  */
 
-export const SCIENCE_TABS = ['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
+export const SCIENCE_TABS = ['overview', 'studies', 'models', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
 export type ScienceTab = (typeof SCIENCE_TABS)[number]
 
 export const SCIENCE_TAB_LABELS: Readonly<Record<ScienceTab, string>> = {
   overview: 'Overview',
   studies: 'Studies',
+  models: 'Models',
   serving: 'Serving',
   autonomy: 'Autonomy',
   machines: 'Machines',
@@ -18,6 +19,10 @@ export const SCIENCE_TAB_LABELS: Readonly<Record<ScienceTab, string>> = {
 
 export function parseScienceTab(pathname: string, search = ''): ScienceTab {
   const clean = (pathname.split(/[?#]/)[0] || '').replace(/\/+$/, '')
+  const lower = clean.toLowerCase()
+  if (lower === '/zoo' || lower.startsWith('/zoo/') || lower === '/models' || lower.startsWith('/models/')) {
+    return 'models'
+  }
   const rest = clean.startsWith('/science/')
     ? clean.slice('/science/'.length)
     : clean.startsWith('/research/')
@@ -118,6 +123,11 @@ export interface MeasurePoint {
   of?: number | null
 }
 
+export type QualificationStatus =
+  | 'qualified_verified'
+  | 'candidate_consistent'
+  | 'unverified_exploratory'
+
 export interface RunRecord {
   project?: string
   id: string
@@ -125,6 +135,8 @@ export interface RunRecord {
   split?: string
   system?: string
   version?: string
+  candidate?: string
+  checkpoint_sha256?: string
   baseline?: boolean
   study?: string
   embedder?: string
@@ -148,12 +160,58 @@ export interface RunRecord {
   notes?: string
   revision?: string
   canonical?: boolean
+  retracted?: boolean
+  superseded?: boolean
+  kind?: string
+  qualification_status?: QualificationStatus
+  domain?: string
+  dimension?: string
+  dimension_scores?: Record<string, number>
+  protected_dimensions?: string[]
+  rows?: number
+  row_count?: number
+  training_rows?: number
+  total_samples?: number
+  license_partition?: string
+  decontam_proof_sha256?: string
+  dataset_sha256?: string
+  verified_checks?: string[]
+  sealed?: boolean
   visibility?: string
   trainable?: boolean
   publishable?: boolean
   source_plane?: 'cloud' | 'hanzod'
   sandbox?: string
   duration_ms?: number
+}
+
+/** Apply identical withdrawal rules to raw wire records and normalized runs. */
+export function withdrawnRun(r: {
+  canonical?: unknown
+  retracted?: unknown
+  superseded?: unknown
+  revision?: unknown
+  completion?: unknown
+  status?: unknown
+}): boolean {
+  return (
+    r.canonical === false ||
+    r.retracted === true ||
+    r.superseded === true ||
+    [r.revision, r.completion, r.status].some(
+      (v) => typeof v === 'string' && /^(retracted|superseded)$/i.test(v.trim()),
+    )
+  )
+}
+
+export interface ServedModelInventoryItem {
+  model: string
+  node: string
+  provider?: string
+  format?: string
+  online: boolean
+  source: 'device' | 'serving' | 'machine'
+  checkpointSha?: string
 }
 
 export interface ExpectedRunRecord {

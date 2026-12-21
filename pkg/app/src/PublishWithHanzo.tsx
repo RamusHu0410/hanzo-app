@@ -31,7 +31,7 @@ import {
 import { useI18n } from '@hanzo/i18n/react'
 import { Button, Dialog, DialogContent, DialogTitle, Text, XStack, YStack } from '@hanzo/ui'
 import { CatalogAppIcon } from './CatalogAppIcon'
-import { CATALOG_SUITE_HEADING, type CatalogApp } from './lib/catalog99'
+import { CATALOG_SUITE_HEADING, type CatalogApp } from './lib/catalog'
 
 export const DEPLOYMENT_MODES = [
   'local-only',

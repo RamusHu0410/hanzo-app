@@ -19,7 +19,7 @@ import ROUTES from './routes.json' with { type: 'json' }
 import { href, parse, path, route, SESSION, SLUG } from '@hanzo/dev/route'
 import { site } from '../where'
 import { BETAS } from './betas'
-import { BETA_APP_IDS } from './catalog99'
+import { BETA_APP_IDS } from './catalog'
 
 /** The workspace's own address. */
 export const WORKSPACE = 'https://hanzo.team'
@@ -171,7 +171,7 @@ export const cyber = (at?: string): string => {
   return !clean || clean === 'overview' ? CYBER : `${CYBER}/${clean}`
 }
 
-export const SCIENCE_SUBROUTES = ['overview', 'studies', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
+export const SCIENCE_SUBROUTES = ['overview', 'studies', 'models', 'serving', 'autonomy', 'machines', 'schedules', 'evolution'] as const
 export type ScienceSubroute = (typeof SCIENCE_SUBROUTES)[number]
 
 /** Science at `/science` (`overview`) or `/science/<tab>`. */
@@ -337,6 +337,10 @@ export function place(pathname: string): Place | null {
   if (p === DESIGN || p.startsWith(`${DESIGN}/`)) return { mode: 'design', at: p.slice(DESIGN.length + 1) }
   if (p === FLOW || p.startsWith(`${FLOW}/`)) return { mode: 'flow', at: p.slice(FLOW.length + 1) }
   if (p === TERMINALS || p === '/terminal' || p === '/terminals') return { mode: 'tabs' }
+  const lower = p.toLowerCase()
+  if (lower === '/zoo' || lower.startsWith('/zoo/') || lower === '/models' || lower.startsWith('/models/')) {
+    return { mode: 'research', tab: 'models' }
+  }
   if (p === RESEARCH || p.startsWith(`${RESEARCH}/`) || p === SCIENCE || p.startsWith(`${SCIENCE}/`)) {
     const rest = p.startsWith(`${SCIENCE}/`)
       ? p.slice(SCIENCE.length + 1)
