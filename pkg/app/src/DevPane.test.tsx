@@ -213,6 +213,44 @@ describe('environments', () => {
     container.remove()
   })
 
+  test('Cloud handoff throws actionable 402 error without navigating or storing handoff prompt', async () => {
+    window.sessionStorage.removeItem('hanzo.handoff.dev')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const p = new URL(url).pathname
+        if (p === '/v1/devices') return Response.json({ devices: [] })
+        if (p === '/v1/dev/sessions') {
+          return Response.json(
+            { detail: 'a dev lease costs 34 cents for its first hour and this wallet holds 0' },
+            { status: 402 },
+          )
+        }
+        return new Response('', { status: 404 })
+      }),
+    )
+    let seen: ReturnType<typeof useScope>
+    const Probe = () => {
+      seen = useScope()
+      return null
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const authedHost = { api: 'https://api.test', org: 'worringantje', token: () => 'jwt', path: '', go: () => {} } as never
+    await act(async () => {
+      root.render(createElement(DevScope, { active: true, path: '/dev', host: authedHost }, createElement(Probe)))
+    })
+    await expect(seen?.handoff(seen.environments[0]!, 'Fix prod')).rejects.toThrow(
+      'a dev lease costs 34 cents for its first hour and this wallet holds 0',
+    )
+    expect(seen?.runtime).toBeNull()
+    expect(captured.navigated).toEqual([])
+    expect(window.sessionStorage.getItem('hanzo.handoff.dev')).toBeNull()
+    act(() => root.unmount())
+    container.remove()
+  })
+
   test('DevScope fetches /v1/devices once without aborting when host object identity churns with the same api/org/token', async () => {
     const signals: AbortSignal[] = []
     let machineCalls = 0

@@ -19,7 +19,7 @@ import type { DevEnvironment, DevRuntime } from '@hanzo/dev'
 import { useI18n } from '@hanzo/i18n/react'
 import { api } from './lib/api'
 import { bearer, hasSession } from './lib/session'
-import { cell, machines, release, type RuntimeHost } from './devRuntime'
+import { cellOrThrow, machines, release, type RuntimeHost } from './devRuntime'
 import { Builder, DEV_HANDOFF, route, type Host } from '@hanzo/dev/builder'
 import { app, go, talk, TERMINALS } from './lib/host'
 import { createScrollAnchor, type ScrollAnchorHandle } from './lib/scrollAnchor'
@@ -211,15 +211,16 @@ export function DevScope({
       setChosen(id)
     },
     handoff: async (e, prompt) => {
-      storeHandoffPrompt(prompt)
       if (e.runtime) {
+        storeHandoffPrompt(prompt)
         setUsing(e.runtime)
         if (!path.startsWith('/dev')) nav(app(''))
         return
       }
       if (e.kind === 'cloud') {
-        const leased = await cell(host)
-        if (leased) setUsing(leased)
+        const leased = await cellOrThrow(host)
+        storeHandoffPrompt(prompt)
+        setUsing(leased)
         if (path !== app('')) nav(app(''))
       }
     },
@@ -237,7 +238,7 @@ export function DevScope({
   return (
     <Scope.Provider value={dev}>
       {runtime ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<YStack flex={1} minH={0} bg="$background" />}>
           <Provider runtime={runtime} onFail={dev.fail}>{children}</Provider>
         </Suspense>
       ) : (

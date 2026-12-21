@@ -819,9 +819,13 @@ function useRead<T>(
   useEffect(() => {
     if (!client) return
     const stop = new AbortController()
+    setWrong(null)
     void read(client, stop.signal)
       .then((got) => {
-        if (!stop.signal.aborted) setHeld(got)
+        if (!stop.signal.aborted) {
+          setWrong(null)
+          setHeld(got)
+        }
       })
       .catch((e: unknown) => {
         if (!stop.signal.aborted) setWrong(e)

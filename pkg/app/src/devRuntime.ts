@@ -60,6 +60,39 @@ async function call<T>(method: string, path: string, signal?: AbortSignal, host?
   }
 }
 
+async function callDetailed<T>(method: string, path: string, signal?: AbortSignal, host?: RuntimeHost | null): Promise<T> {
+  const auth = headers(host)
+  if (!auth) throw new Error('Sign in to start a Cloud Dev session.')
+  const base = (host?.api ?? api()).replace(/\/+$/, '')
+  let res: Response
+  try {
+    res = await fetch(`${base}${path}`, { method, headers: auth, cache: 'no-store', signal })
+  } catch {
+    throw new Error('Could not reach Hanzo Cloud Dev. Please check your connection and try again.')
+  }
+  if (!res.ok) {
+    let detail = ''
+    try {
+      const body = (await res.json()) as { error?: string | { message?: string }; detail?: string; message?: string }
+      detail =
+        (typeof body.error === 'string' ? body.error : body.error?.message) ||
+        body.detail ||
+        body.message ||
+        ''
+    } catch {
+      /* non-JSON body */
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(detail || 'Your session expired. Sign in again to start a Cloud Dev session.')
+    }
+    if (res.status === 402) {
+      throw new Error(detail || 'Insufficient balance to start a Cloud Dev sandbox. Upgrade your plan or switch to a funded organization.')
+    }
+    throw new Error(detail || 'Cloud Dev environment is temporarily unavailable. Please try again.')
+  }
+  return (await res.json()) as T
+}
+
 const tokenFor = (host?: RuntimeHost | null) => async (): Promise<string> => host?.token?.() ?? bearer() ?? ''
 
 /** The linked machines, online, that a browser can reach over ZAP (https; WebTransport has no plain http). Reads only; nothing is leased. */
@@ -88,6 +121,18 @@ export async function cell(signalOrHost?: AbortSignal | RuntimeHost | null, mayb
   return lease?.zap
     ? { kind: 'cell', id: lease.id, label: lease.label ?? 'Hanzo cloud', zap: origin(lease.zap), token: tokenFor(host), sandbox: lease.sandbox }
     : null
+}
+
+/** Like `cell`, but throws a descriptive error instead of returning null so handoff callers preserve user prompts and display actionable errors. */
+export async function cellOrThrow(signalOrHost?: AbortSignal | RuntimeHost | null, maybeHost?: RuntimeHost | null): Promise<DevRuntime> {
+  const isSig = signalOrHost instanceof AbortSignal
+  const signal = isSig ? signalOrHost : undefined
+  const host = isSig ? maybeHost : signalOrHost
+  const lease = await callDetailed<Lease>('POST', '/v1/dev/sessions', signal, host)
+  if (!lease?.zap) {
+    throw new Error('Cloud Dev session started without a reachable endpoint. Please try again.')
+  }
+  return { kind: 'cell', id: lease.id, label: lease.label ?? 'Hanzo cloud', zap: origin(lease.zap), token: tokenFor(host), sandbox: lease.sandbox }
 }
 
 /** Gives a cell back; a machine is never ours to release. */

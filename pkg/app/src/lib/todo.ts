@@ -70,7 +70,7 @@ const STORAGE_KEY = 'hanzo_board_cards'
  * idempotently; an API-key refusal ("a seat in a code workspace is a person's")
  * does not match and surfaces untouched.
  */
-const UNSEATED = /no forge identity for this principal yet|no namespace on the forge yet/i
+const UNSEATED = /no namespace on the forge|no forge identity for this principal(?:\s+yet)?(?=$|[;.\s])(?!:\s*a seat in a code workspace)/i
 
 const seatedByClient = new WeakMap<AiClient, Promise<unknown>>()
 

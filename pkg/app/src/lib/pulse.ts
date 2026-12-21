@@ -190,6 +190,27 @@ function isUnsupportedStatus(err: unknown): boolean {
   return status === 404 || status === 405 || status === 501
 }
 
+const UNSEATED_FORGE_RE = /no namespace on the forge|no forge identity for this principal(?:\s+yet)?(?=$|[;.\s])(?!:\s*a seat in a code workspace)/i
+
+/**
+ * True when `/v1/task/board` refuses with 403 simply because the org or person
+ * has not initialized a Git Forge workspace yet. That is an empty/unseated
+ * workspace state, not an outage — Pulse counters (`Needs you`, `Completed`)
+ * and the Prioritized Inbox must stay healthy instead of turning red.
+ */
+export function isUnseatedForgeError(err: unknown): boolean {
+  if (httpStatus(err) !== 403 || !err || typeof err !== 'object') return false
+  const e = err as { message?: unknown; body?: unknown }
+  const detail =
+    typeof e.body === 'object' && e.body !== null && 'detail' in e.body
+      ? String((e.body as { detail?: unknown }).detail ?? '')
+      : typeof e.body === 'string'
+        ? e.body
+        : ''
+  const text = `${typeof e.message === 'string' ? e.message : ''} ${detail}`
+  return UNSEATED_FORGE_RE.test(text)
+}
+
 function readAckKey(orgId?: string | null): string {
   const clean = (orgId ?? '').trim().toLowerCase()
   return clean ? `hanzo.inbox.read:${clean}` : 'hanzo.inbox.read'
@@ -1136,7 +1157,9 @@ export async function fetchTasksSource(
     const normalized = normalizeTaskCards(raw, defaultOrg)
     return { ...normalized, supported: true }
   } catch (err) {
-    if (isUnsupportedStatus(err)) return { cards: [], activities: [], supported: false }
+    if (isUnsupportedStatus(err) || isUnseatedForgeError(err)) {
+      return { cards: [], activities: [], supported: false }
+    }
     throw err
   }
 }

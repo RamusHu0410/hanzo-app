@@ -91,10 +91,36 @@ interface Held {
 const UNKNOWN: Held = { channels: null, wrong: null }
 
 let held: Held = UNKNOWN
-/** Bumped by `reload`; a read is made once per value. */
+/** Bumped by `reload`; a read is made once per value (and again if `client` changes, e.g. org switch). */
 let epoch = 0
 let asked = -1
+let askedClient: unknown = null
 const listeners = new Set<() => void>()
+
+const UNSEATED_TEAM_RE = /signed-in team member is required/i
+
+/**
+ * True when `/v1/team/channels` answers 401 simply because this signed-in user
+ * has no Team workspace session/seat provisioned yet (cloud `apps/team/access.go`).
+ */
+export function isUnseatedTeamError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { status?: unknown; message?: unknown; body?: unknown }
+  if (e.status !== 401) return false
+  const detail =
+    typeof e.body === 'object' && e.body !== null
+      ? String(
+          (e.body as { detail?: unknown; error?: unknown; message?: unknown }).detail ??
+            (e.body as { error?: unknown }).error ??
+            (e.body as { message?: unknown }).message ??
+            '',
+        )
+      : typeof e.body === 'string'
+        ? e.body
+        : ''
+  const text = `${typeof e.message === 'string' ? e.message : ''} ${detail}`
+  return UNSEATED_TEAM_RE.test(text)
+}
 
 function publish(next: Held): void {
   held = next
@@ -142,16 +168,26 @@ export function useChannels(): {
   const now = useSyncExternalStore(subscribe, () => held, () => UNKNOWN)
 
   useEffect(() => {
-    if (!client || !user || asked === epoch) return
+    if (!client || !user) return
+    if (asked === epoch && askedClient === client) return
     asked = epoch
+    askedClient = client
     const mine = epoch
     client.http
       .json<{ channels?: Channel[] }>({ path: '/v1/team/channels' })
       .then((page) => {
-        if (mine === epoch) publish({ channels: (page.channels ?? []).filter((c) => !c.archived), wrong: null })
+        if (mine === epoch && askedClient === client) {
+          publish({ channels: (page.channels ?? []).filter((c) => !c.archived), wrong: null })
+        }
       })
       .catch((e: unknown) => {
-        if (mine === epoch) publish({ channels: null, wrong: e })
+        if (mine === epoch && askedClient === client) {
+          if (isUnseatedTeamError(e)) {
+            publish({ channels: [], wrong: null })
+          } else {
+            publish({ channels: null, wrong: e })
+          }
+        }
       })
   }, [client, user, now])
 

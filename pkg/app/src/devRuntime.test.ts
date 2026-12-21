@@ -4,7 +4,7 @@ vi.mock('./lib/api', () => ({ api: () => 'https://api.test' }))
 vi.mock('./lib/session', () => ({ bearer: () => 'iam-token' }))
 
 import { configure } from './where'
-import { cell, resolveRuntime } from './devRuntime'
+import { cell, cellOrThrow, resolveRuntime } from './devRuntime'
 
 const calls: string[] = []
 const serve = (routes: Record<string, unknown | null>) =>
@@ -81,5 +81,29 @@ describe('cell', () => {
     const r = await cell({ api: 'https://api.test', org: 'hanzo', token: () => 'host-token' })
     expect(r).toMatchObject({ kind: 'cell', id: 'c1', sandbox: 'sb1' })
     expect(await r?.token()).toBe('host-token')
+  })
+})
+
+describe('cellOrThrow', () => {
+  test('surfaces server detail on 402 Payment Required instead of silently returning null', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { error: 'a dev lease costs 34 cents for its first hour and this wallet holds 0' },
+          { status: 402 },
+        ),
+      ),
+    )
+    await expect(
+      cellOrThrow({ api: 'https://api.test', org: 'worringantje', token: () => 'host-token' }),
+    ).rejects.toThrow('a dev lease costs 34 cents for its first hour and this wallet holds 0')
+  })
+
+  test('falls back to a clear insufficient balance message when 402 body is empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 402 })))
+    await expect(
+      cellOrThrow({ api: 'https://api.test', org: 'worringantje', token: () => 'host-token' }),
+    ).rejects.toThrow(/Insufficient balance/i)
   })
 })
