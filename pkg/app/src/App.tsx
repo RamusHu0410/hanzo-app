@@ -113,6 +113,8 @@ import { dragWindow, toggleWindowMaximize, WindowControls } from './WindowContro
 import { ensureChatComposerStyles } from './chatLayout'
 import { AppContextMenu } from './ContextMenu'
 import { Windowed } from './windowed'
+import { ModPane } from './ModPane'
+import { useMods } from './lib/mods'
 
 type StudioMode = 'design' | 'studio'
 type StudioComponentProps = { host: Host & { spend?: unknown }; rail?: boolean; mode?: StudioMode }
@@ -326,12 +328,17 @@ function Window({ bar, betas, topRightInset }: Hosted) {
   const here = path ?? '/'
   const inSettings = host.person !== null && isSettingsPath(here)
   const settingsRow = inSettings ? settingsRowOf(here) : FIRST
+  // The App Mods the host registered (@hanzo/mod): read as state, so a mod registered after
+  // the first render is resolved by `place` on the next.
+  const mods = useMods()
   const at = place(here) ?? HOME
   const mode = at.mode
+  const modded = at.mode === 'mod' ? (mods.find((m) => m.id === at.id) ?? null) : null
   const activeCatalogApp = useMemo(() => catalogAppForRoute(here), [here])
   // Mail, Dataroom, eSign, CapTable, Memory, and Wallet & DeFi draw their own dedicated internal navigation/tabs,
   // so the outer shell sidebar collapses to prevent duplicated chrome.
-  const alone = mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'defi'
+  // An App Mod draws its whole pane, its top bar included, and brings no sidebar.
+  const alone = mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'defi' || mode === 'mod'
   // The hosted app the address names (lib/hosted), for the rail to light.
   const inside = at.mode === 'hosted' ? at.id : null
   const where = at.mode === 'dev' ? at.at : null
@@ -510,10 +517,10 @@ function Window({ bar, betas, topRightInset }: Hosted) {
   // Another organization: picked, and the app opened in it at the mode's New.
   const org = (o: string) => {
     pick(o)
-    window.location.assign(mode === 'home' ? HOME_ROUTE : mode === 'inbox' ? INBOX : mode === 'mail' ? MAIL : mode === 'dataroom' ? DATAROOM : mode === 'esign' ? ESIGN : mode === 'captable' ? CAPTABLE : mode === 'defi' ? WALLET : mode === 'activity' ? ACTIVITY : mode === 'briefing' ? BRIEFING : mode === 'schedule' ? SCHEDULE : mode === 'dev' ? app('') : mode === 'design' ? design('') : mode === 'studio' ? studio('') : mode === 'flow' ? flow('') : mode === 'learn' ? LEARN : mode === 'tabs' ? TERMINALS : mode === 'research' ? SCIENCE : mode === 'memory' ? MEMORY : mode === 'cyber' ? CYBER : inside ? hosted(inside) : talk())
+    window.location.assign(mode === 'home' ? HOME_ROUTE : mode === 'inbox' ? INBOX : mode === 'mail' ? MAIL : mode === 'dataroom' ? DATAROOM : mode === 'esign' ? ESIGN : mode === 'captable' ? CAPTABLE : mode === 'defi' ? WALLET : mode === 'activity' ? ACTIVITY : mode === 'briefing' ? BRIEFING : mode === 'schedule' ? SCHEDULE : mode === 'dev' ? app('') : mode === 'design' ? design('') : mode === 'studio' ? studio('') : mode === 'flow' ? flow('') : mode === 'learn' ? LEARN : mode === 'tabs' ? TERMINALS : mode === 'research' ? SCIENCE : mode === 'memory' ? MEMORY : mode === 'cyber' ? CYBER : modded ? modded.path : inside ? hosted(inside) : talk())
   }
   const sidebar =
-    mode === 'beta' || mode === 'hosted' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'defi'
+    mode === 'beta' || mode === 'hosted' || mode === 'mod' || mode === 'mail' || mode === 'dataroom' || mode === 'esign' || mode === 'captable' || mode === 'memory' || mode === 'defi'
       ? []
       : mode === 'home' || mode === 'inbox' || mode === 'activity' || mode === 'briefing' || mode === 'schedule'
         ? pulseNav(mode, move, t)
@@ -629,7 +636,7 @@ function Window({ bar, betas, topRightInset }: Hosted) {
                 {...bar.drag}
               >
                 <Text fontSize="$2" fontWeight="500" color="$ink" numberOfLines={1} data-tauri-drag-region="">
-                  {TITLES[mode] ?? ''}
+                  {modded?.title ?? TITLES[mode] ?? ''}
                 </Text>
                 {bar.controls !== undefined ? (
                   <XStack items="center" shrink={0} data-tauri-drag-region="false" data-no-drag="true">
@@ -1024,6 +1031,10 @@ function Window({ bar, betas, topRightInset }: Hosted) {
                         <DefiStudioPane initialTab={at.mode === 'defi' ? at.tab ?? 'portfolio' : 'portfolio'} onNavigate={move} />
                       </Suspense>
                     </YStack>
+                  </YStack>
+                ) : at.mode === 'mod' && modded ? (
+                  <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>
+                    <ModPane mod={modded} at={at.at} go={move} />
                   </YStack>
                 ) : at.mode === 'hosted' ? (
                   <YStack id="main-content" tabIndex={-1} render="main" data-slot="pane" {...pane()} overflow="hidden" flex={1} minW={0} minH={0}>

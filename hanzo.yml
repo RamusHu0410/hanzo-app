@@ -9,7 +9,7 @@ test:
       pnpm build
       pnpm typecheck
       pnpm lint:design
-      for dir in pkg/*/; do
+      for dir in pkg/*/ examples/*/; do
         [ -f "${dir}package.json" ] || continue
         (cd "$dir" && npx vitest run)
       done

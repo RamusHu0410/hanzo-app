@@ -241,3 +241,31 @@ describe('Cyber alpha flag in the rail', () => {
     expect(html).toContain('data-slot="rail-cyber"')
   })
 })
+describe('App Mods on the rail', () => {
+  test('a registered mod stands on the rail, lit while the address is in it, and goes away when unregistered', async () => {
+    const { registerMod, unregisterMod } = await import('@hanzo/mod')
+    const { Host } = await import('./host')
+    const went: string[] = []
+    const rail = (path: string | null, mode: 'chat' | 'mod') =>
+      renderToStaticMarkup(
+        createElement(Host, { router: {} as never, path, route: path ?? '/', Link: (() => null) as never },
+          createElement(Rail, {
+            pins: [[], state.pin, () => {}, () => {}], host, mode, at: null, open: false,
+            onOpen: () => {}, onChat: () => {}, onDev: () => {}, onTabs: () => {}, go: (to: string) => went.push(to), onOrg: () => {},
+          }),
+        ),
+      )
+    registerMod({ id: 'status', title: 'Cluster Status', icon: () => null, path: '/status', Pane: () => null })
+    try {
+      const away = rail('/chat', 'chat')
+      expect(away).toContain('data-slot="rail-mod-status"')
+      expect(away).toContain('aria-label="Cluster Status"')
+      expect(away).not.toMatch(/data-slot="rail-mod-status"[^>]*aria-current="page"|aria-current="page"[^>]*data-slot="rail-mod-status"/)
+      const inside = rail('/status/nodes', 'mod')
+      expect(inside).toMatch(/data-slot="rail-mod-status"[^>]*aria-current="page"|aria-current="page"[^>]*data-slot="rail-mod-status"/)
+    } finally {
+      unregisterMod('status')
+    }
+    expect(rail('/chat', 'chat')).not.toContain('rail-mod-status')
+  })
+})

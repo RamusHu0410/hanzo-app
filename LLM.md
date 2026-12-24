@@ -1070,6 +1070,31 @@ field; a phone's is a sheet the size of the screen, rows 44 high.
   offered. A frame passes its own `actions`: one with a Go to row's id stands
   in for it, the rest follow under Go to (Shell's apps and Setup rows).
 
+## App Mods
+
+A mod is a package outside this one that stands in the shell as a place of its
+own: `@hanzo/mod`'s `Mod` (`id`, `title`, `icon`, `path`, `Pane`, `Bar?`,
+`capabilities?`), registered by the host at module scope with `registerMod`,
+beside `configure()`. `examples/status-mod` is the reference; `web/` mounts it.
+
+- The registry is `@hanzo/mod` (`app.ts`), pure, so the root still loads in
+  plain Node. `lib/host` `place` answers `{ mode: 'mod', id, at }` for a mod's
+  path and every path under it, after every place of the shell's own, and
+  `page` folds them to the mod's path. `registerMod` refuses the shell's
+  top-level paths (`RESERVED`); a new top-level place of the shell's goes there too.
+- `lib/mods` `useMods` reads the registry as state. App and the rail
+  (`useNavEntries`) call it, so a mod registered after the first render is
+  resolved and drawn on the next.
+- On the rail a mod is `mod-<id>` (`rail-mod-<id>`), drawn for every reader and
+  appended to the signed-in order like Cyber, so it is never left in More.
+- App draws it `alone` (no sidebar) in `ModPane`: the pane's top bar (the mod's
+  icon and title, then its `Bar`) over its `Pane`, each in a boundary that files
+  what it throws (`catches`) and keeps the shell up. A mod renders under App's
+  `AiProvider` and the host's `IamProvider`, so its `useAi()` and `useIam()` /
+  `useOrganizations()` are the reader's. That holds only when it takes
+  `@hanzo/ai` and `@hanzo/iam` as peers: a second copy of either has a context
+  of its own.
+
 ## What each app still owns
 
 hanzo.ai: its marketing site, the gate in front of `App` (`_web.tsx`), the plan snapshot,

@@ -113,6 +113,46 @@ importers:
         specifier: ^8.20.0
         version: 8.20.0
 
+  examples/status-mod:
+    dependencies:
+      '@hanzo/mod':
+        specifier: workspace:*
+        version: link:../../pkg/mod
+    devDependencies:
+      '@hanzo/ai':
+        specifier: 'catalog:'
+        version: 0.7.0(react@19.2.8)
+      '@hanzo/design':
+        specifier: 'catalog:'
+        version: 0.5.45
+      '@hanzo/iam':
+        specifier: 'catalog:'
+        version: 0.21.35(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      '@hanzo/ui':
+        specifier: 'catalog:'
+        version: 8.35.1(371139150c118ee5b2dcedf0a66ee0df)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.5.0
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.18
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.42.0(react@19.2.8)
+      playwright:
+        specifier: ^1.65.1
+        version: 1.65.1
+      react:
+        specifier: 'catalog:'
+        version: 19.2.8
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.11(@types/node@26.5.0)(happy-dom@20.14.6)(vite@8.3.2(@types/node@26.5.0)(esbuild@0.28.2)(terser@5.51.2))
+
   pkg/app:
     dependencies:
       '@hanzo/dev':
@@ -335,6 +375,9 @@ importers:
       '@hanzo/event':
         specifier: 'catalog:'
         version: 0.3.67(react@19.2.8)
+      '@hanzo/example-status-mod':
+        specifier: workspace:*
+        version: link:../examples/status-mod
       '@hanzo/gui':
         specifier: 8.3.5
         version: 8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.87.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.87.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.8)(supports-color@8.1.1))(react@19.2.8)
@@ -347,6 +390,9 @@ importers:
       '@hanzo/logo':
         specifier: 'catalog:'
         version: 1.0.26(react@19.2.8)
+      '@hanzo/mod':
+        specifier: workspace:*
+        version: link:../pkg/mod
       '@hanzo/ui':
         specifier: 'catalog:'
         version: 8.35.1(371139150c118ee5b2dcedf0a66ee0df)

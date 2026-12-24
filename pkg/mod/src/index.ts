@@ -1,4 +1,21 @@
 export {
+  defineMod,
+  validateMod,
+  registerMod,
+  unregisterMod,
+  registeredMods,
+  findMod,
+  subscribeMods,
+  modAt,
+  modHref,
+  RESERVED,
+  type Mod,
+  type ModProps,
+  type ModIcon,
+  type Capability,
+} from './app'
+
+export {
   detectPlatform,
   getActivePlatform,
   setActivePlatform,

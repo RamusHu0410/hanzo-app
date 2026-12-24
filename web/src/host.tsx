@@ -4,6 +4,8 @@ import { GuiProvider, Theme } from '@hanzo/gui'
 import { I18nProvider } from '@hanzo/i18n/react'
 import { IamProvider, useIam } from '@hanzo/iam/react'
 import { configure, Look, Rooms, type Link, type Router } from '@hanzo/app'
+import { registerMod } from '@hanzo/mod'
+import statusMod from '@hanzo/example-status-mod'
 import { App } from '@hanzo/app/App'
 import { DevOpenRoute, isDevOpenPath } from '@hanzo/app/DevOpen'
 import { PublicSigningView } from '@hanzo/app/esign/SignerStudio'
@@ -81,6 +83,8 @@ configure({
       }
     : {}),
 })
+// The reference App Mod (examples/status-mod): its mark on the rail, its pane at /status.
+registerMod(statusMod)
 
 const listeners = new Set<() => void>()
 const notify = () => {
@@ -256,14 +260,41 @@ function OssAuthCallback() {
   )
 }
 
+/** Space kept between the floating placement bar and a pane's own top-right controls, px. */
+const BAR_GAP = 8
+
+/**
+ * How far the floating placement bar reaches in from the window's end edge, px, measured as it
+ * resizes (its labels change with the placement, the runtime and the session). A fixed guess
+ * (280) was 15px short of the bar's signed-in width, and the bar covered a pane's top-right
+ * controls, an App Mod's Refresh among them.
+ */
+function useBarReach(): [number, (node: unknown) => void] {
+  const [reach, setReach] = useState(296)
+  const ref = useCallback((node: unknown) => {
+    if (!(node instanceof HTMLElement) || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const left = node.getBoundingClientRect().left
+      setReach(Math.ceil(document.documentElement.clientWidth - left + BAR_GAP))
+    }
+    const watch = new ResizeObserver(measure)
+    watch.observe(node)
+    window.addEventListener('resize', measure)
+    measure()
+  }, [])
+  return [reach, ref]
+}
+
 function OssPlacementBar({
   placement,
   caps,
   onSwitchPlacement,
+  barRef,
 }: {
   placement: PlacementPolicy
   caps: CapabilitiesSnapshot | null
   onSwitchPlacement: (next: PlacementPolicy) => void
+  barRef?: (node: unknown) => void
 }) {
   const { isAuthenticated } = useIam()
   const chatReady = Boolean(caps?.capabilities.chat.available)
@@ -276,6 +307,7 @@ function OssPlacementBar({
 
   return (
     <XStack
+      ref={barRef as never}
       data-slot="oss-runtime-bar"
       position="fixed"
       t={8}
@@ -335,6 +367,7 @@ function OssShell() {
   const here = useSyncExternalStore(subscribe, snapshot, () => '/')
   const [placement, setPlacement] = useState<PlacementPolicy>(activePlacement)
   const [caps, setCaps] = useState<CapabilitiesSnapshot | null>(null)
+  const [reach, barRef] = useBarReach()
 
   useEffect(() => {
     let live = true
@@ -446,8 +479,8 @@ function OssShell() {
       onHome={() => router.replace('/')}
     >
       <Rooms router={router} path={pathname} route={pathname} Link={Anchor}>
-        <OssPlacementBar placement={placement} caps={caps} onSwitchPlacement={handleSwitchPlacement} />
-        <App topRightInset={280} />
+        <OssPlacementBar placement={placement} caps={caps} onSwitchPlacement={handleSwitchPlacement} barRef={barRef} />
+        <App topRightInset={reach} />
       </Rooms>
     </AppErrorBoundary>
   )

@@ -20,6 +20,7 @@ import { href, parse, path, route, SESSION, SLUG } from '@hanzo/dev/route'
 import { site } from '../where'
 import { BETAS } from './betas'
 import { BETA_APP_IDS } from './catalog'
+import { findMod, modAt } from '@hanzo/mod'
 
 /** The workspace's own address. */
 export const WORKSPACE = 'https://hanzo.team'
@@ -294,6 +295,8 @@ export type Place =
   | { mode: 'defi'; tab?: DefiSubroute }
   | { mode: 'beta'; app?: string }
   | { mode: 'hosted'; id: string }
+  /** A registered App Mod (@hanzo/mod `registerMod`) at its own path; `at` is the address under it. */
+  | { mode: 'mod'; id: string; at: string }
 
 /** /chat/shared is a page of its own, where a chat shared by link is read (lib/share.ts). */
 const SHARED = 'shared'
@@ -426,7 +429,9 @@ export function place(pathname: string): Place | null {
     if (slug && !slug.includes('/') && BETA_APP_IDS.has(slug)) {
       return { mode: 'beta', app: slug }
     }
-    return null
+    // A registered App Mod: after every place of the shell's own, the beta slugs included, so none can shadow one.
+    const modded = modAt(p)
+    return modded ? { mode: 'mod', id: modded.mod.id, at: modded.at } : null
   }
   const id = p.slice(CHAT.length + 1)
   if (id.includes('/') || id === SHARED) return null
@@ -466,6 +471,7 @@ export function page(pathname: string): string {
   if (at.mode === 'flow') return FLOW
   if (at.mode === 'beta') return at.app ? `/${at.app}` : BETA
   if (at.mode === 'hosted') return `${HOSTED}/:id`
+  if (at.mode === 'mod') return findMod(at.id)?.path ?? pathname
   const r = route(at.at)
   if (r.kind === 'run') return `${DEV}/run/:id`
   if (r.kind === 'repo') return `${DEV}/projects/:org/:repo`

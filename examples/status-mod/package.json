@@ -1,0 +1,40 @@
+{
+  "name": "@hanzo/example-status-mod",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference App Mod: Local Cluster & Runtime Status, mounted into the @hanzo/app rail through @hanzo/mod.",
+  "type": "module",
+  "license": "Apache-2.0 OR MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint:design": "hanzo-design-lint src",
+    "e2e": "node e2e/status.mjs"
+  },
+  "dependencies": {
+    "@hanzo/mod": "workspace:*"
+  },
+  "peerDependencies": {
+    "@hanzo/ai": ">=0.7.0",
+    "@hanzo/iam": ">=0.21.35",
+    "@hanzo/ui": ">=8.35.1",
+    "lucide-react": ">=1.42.0",
+    "react": ">=19.2.8"
+  },
+  "devDependencies": {
+    "@hanzo/ai": "catalog:",
+    "@hanzo/design": "catalog:",
+    "@hanzo/iam": "catalog:",
+    "@hanzo/ui": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "lucide-react": "catalog:",
+    "playwright": "^1.65.1",
+    "react": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

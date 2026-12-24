@@ -102,6 +102,9 @@ import { railKeys } from './keys'
 import { out } from './help'
 import { ACTIVITY, apex, app, BRIEFING, CYBER, design, flow, HOME, hosted, INBOX, LEARN, learn, MEMORY, SCHEDULE, SCIENCE, studio, talk, TERMINALS, WALLET, WORKSPACE, type Place } from './lib/host'
 import { site } from './where'
+import { useHost } from './host'
+import { modAt } from '@hanzo/mod'
+import { useMods } from './lib/mods'
 
 export { MARK }
 
@@ -359,6 +362,10 @@ export function useNavEntries({
   const [devMode] = useDevMode()
   const [pinnedIds, togglePin] = pins
   const { open: opened } = useBetas()
+  // The App Mods the host registered (@hanzo/mod), and the one the address stands in.
+  const mods = useMods()
+  const { path } = useHost()
+  const inMod = mode === 'mod' && path ? (modAt(path)?.mod.id ?? null) : null
 
   const anon = host.person === null
   const here = mode === 'dev' ? raised(at) : null
@@ -583,6 +590,18 @@ export function useNavEntries({
             }),
           ),
         ]),
+    // Every registered App Mod, signed in or not: a mod says for itself what a stranger may see.
+    ...mods.map(
+      (m): NavEntry => ({
+        id: `mod-${m.id}`,
+        slot: `rail-mod-${m.id}`,
+        label: m.title,
+        href: m.path,
+        on: inMod === m.id,
+        icon: <m.icon size={17} aria-hidden />,
+        onPress: () => go(m.path),
+      }),
+    ),
   ]
 
   const externalEntries: NavEntry[] =
@@ -644,7 +663,10 @@ export function useNavEntries({
     ? []
     : (() => {
         const base = unifiedNavOrder(pinnedIds)
-        return cyberEnabled && !base.includes('cyber') ? [...base, 'cyber'] : base
+        const withCyber = cyberEnabled && !base.includes('cyber') ? [...base, 'cyber'] : base
+        // A registered mod stands on the rail, not in More: the host mounted it to be seen.
+        const unplaced = mods.map((m) => `mod-${m.id}`).filter((id) => !withCyber.includes(id))
+        return unplaced.length > 0 ? [...withCyber, ...unplaced] : withCyber
       })()
   const primaryEntries: NavEntry[] = anon
     ? allEntries

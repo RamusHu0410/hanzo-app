@@ -1,6 +1,7 @@
 # The packages this repository publishes, each from its own directory.
 packages:
   - pkg/*
+  - examples/*
   - web
 
 # What may run its own install script, asked once.

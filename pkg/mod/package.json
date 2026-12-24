@@ -4,7 +4,7 @@
   "files": [
     "dist"
   ],
-  "description": "Native OS look/feel customization, custom fonts, and mod themes for Hanzo.",
+  "description": "The App Mod contract (Mod, registerMod) every app mounted in @hanzo/app is built on, plus native OS look/feel, custom fonts and theme mods.",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -18,7 +18,7 @@
   },
   "license": "Apache-2.0 OR MIT",
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../app/scripts/specifiers.mjs ./dist",
+    "build": "node -e \"process.getBuiltinModule('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node ../app/scripts/specifiers.mjs ./dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

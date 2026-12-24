@@ -34,7 +34,8 @@ describe('sidebar Toggle', () => {
   })
 
   test('a press and a move both dismiss the tooltip (the Tooltip is controlled)', async () => {
-    const src = (await import('node:fs')).readFileSync(new URL('./Toggle.tsx', import.meta.url), 'utf8')
+    // CRLF folded to LF: a Windows checkout (core.autocrlf) writes the source with CRLF.
+    const src = (await import('node:fs')).readFileSync(new URL('./Toggle.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
     expect(src).toContain('open={shown}')
     expect(src).toContain('setShown(false)\n        onPress()')
     expect(src).toContain('[path, open]')

@@ -118,7 +118,7 @@
   "scripts": {
     "gen": "node scripts/team.mjs",
     "probe:catalog": "npx tsx ../catalog/scripts/probe-catalog.ts --write",
-    "build": "rm -rf dist && node scripts/team.mjs && tsc -p tsconfig.build.json && node scripts/specifiers.mjs",
+    "build": "node -e \"process.getBuiltinModule('fs').rmSync('dist',{recursive:true,force:true})\" && node scripts/team.mjs && tsc -p tsconfig.build.json && node scripts/specifiers.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prepack": "pnpm run build",
